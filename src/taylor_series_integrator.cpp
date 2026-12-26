@@ -181,6 +181,32 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
     return make_ordinary_additive_producer<ClassicalSeriesStepCandidate, ClassicalSeriesLeafEvidence>(limit, prepare, evaluate, 1u, false, true);
 }
 
+std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+TaylorSeriesIntegrator::_mp_numerical_producer(const FloatMP& native_limit) const {
+    using namespace IntegrationDetail;
+    using NativePatch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+    if (!is_finite(native_limit) || !(native_limit > FloatMP(0u, native_limit.precision())))
+        throw std::invalid_argument("Native MP Taylor SERIES requires a finite positive tolerance");
+    const auto prepare = [this, native_limit](const ValidatedVectorMultivariateFunction& field,
+        const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+        SizeType, const std::optional<TypedNativeProposalFeedback<FloatMP>>&)
+        -> std::optional<MPClassicalSeriesStepCandidate> {
+        const auto projection = this->function_factory().create_projection(chart.initial, range(0u, chart.initial.dimension()));
+        const auto& native = native_picard_model<NativePatch>(projection);
+        if (native.precision() != native_limit.precision())
+            throw std::invalid_argument("Native MP SERIES factory and tolerance precision differ");
+        return prepare_classical_series_candidate(this->bounder(), field, mapping,
+            chart, this->order(), native.properties(), native_limit);
+    };
+    const auto evaluate = [this](const MPClassicalSeriesStepCandidate& candidate,
+        const NativePatch::RangeType& states, const NativePatch::RangeType& parameters) {
+        return evaluate_classical_series_leaf(this->bounder(), candidate, states, parameters);
+    };
+    return make_ordinary_additive_producer<MPClassicalSeriesStepCandidate,
+        TypedClassicalSeriesLeafEvidence<FloatMP>, FloatMP>(native_limit, prepare, evaluate,
+            1u, false, true, &this->function_factory());
+}
+
 OutputStream& TaylorSeriesIntegrator::_write(OutputStream& os) const {
     os << "TaylorSeriesIntegrator"
        << "( function_factory = " << this->function_factory();

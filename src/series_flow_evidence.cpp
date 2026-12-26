@@ -672,7 +672,7 @@ ValidatedVectorMultivariateTaylorFunctionModel<FLT>
         const Differential<FloatBounds<PR>>& dr = scaled_derivative_ranges[i];
         ValidatedTaylorModel<FLT>& model = tf.model(i);
 
-        Expansion<MultiIndex, FloatDP>& expansion = model.expansion();
+        Expansion<MultiIndex, FLT>& expansion = model.expansion();
         FloatError<PR>& error = model.error();
         error = 0u;
         expansion.reserve(centre_derivatives[i].expansion().number_of_nonzeros());
@@ -724,34 +724,86 @@ std::optional<UpperBoxType> IntegrationDetail::try_series_interpolation_bound(
     return try_fixed_flow_tube(bounder, field, chart, interpolation_initial);
 }
 
-IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
-    const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
-    DegreeType truncation_degree) {
-    using X = FloatDPBounds;
-    const bool autonomous = field.argument_size() == chart.initial.dimension() + chart.parameters.dimension();
-    const Vector<X> centre(midpoint(chart.initial), dp);
-    const X clock(chart.time.lower_bound(), dp);
-    const Vector<X> parameters(midpoint(chart.parameters), dp);
-    const auto field_jet = autonomous
-        ? field.differential(join(centre, parameters), truncation_degree)
-        : field.differential(join(centre, clock, parameters), truncation_degree);
-    return autonomous ? flow(field_jet, centre, parameters)
-                      : flow(field_jet, centre, clock, parameters);
-}
+namespace {
 
-IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_range_derivatives(
-    const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
-    const UpperBoxType& bound, DegreeType truncation_degree) {
-    using X = FloatDPBounds;
-    const bool autonomous = field.argument_size() == chart.initial.dimension() + chart.parameters.dimension();
-    const Vector<X> states = cast_singleton(bound);
-    const X clock = cast_singleton(chart.time, dp);
-    const Vector<X> parameters = cast_singleton(chart.parameters, dp);
+//! \brief Evaluate the same differential recurrence at native centre or range arguments.
+template<class NativeScalar>
+IntegrationDetail::TypedSeriesDerivatives<NativeScalar> classical_series_jet(
+    const ValidatedVectorMultivariateFunction& field, const Vector<Bounds<NativeScalar>>& states,
+    const Bounds<NativeScalar>& clock, const Vector<Bounds<NativeScalar>>& parameters,
+    DegreeType truncation_degree) {
+    const bool autonomous = field.argument_size() == states.size() + parameters.size();
     const auto field_jet = autonomous
         ? field.differential(join(states, parameters), truncation_degree)
         : field.differential(join(states, clock, parameters), truncation_degree);
     return autonomous ? flow(field_jet, states, parameters)
                       : flow(field_jet, states, clock, parameters);
+}
+
+//! \brief Embed the exact DP chart into native arithmetic; do not convert evidence back to DP.
+template<class NativeScalar>
+Vector<Bounds<NativeScalar>> series_chart_intervals(const ExactBoxType& box,
+    typename NativeScalar::PrecisionType precision) {
+    using NativeBounds = Bounds<NativeScalar>;
+    Vector<NativeBounds> result(box.dimension(), precision);
+    for (SizeType j = 0u; j != box.dimension(); ++j)
+        result.set(j, NativeBounds(Dyadic(box[j].lower_bound()), Dyadic(box[j].upper_bound()), precision));
+    return result;
+}
+
+template<class NativeScalar>
+Vector<Bounds<NativeScalar>> series_chart_centres(const ExactBoxType& box,
+    typename NativeScalar::PrecisionType precision) {
+    if constexpr (std::is_same_v<NativeScalar, FloatDP>) {
+        return Vector<FloatDPBounds>(midpoint(box), precision);
+    } else {
+        using NativeBounds = Bounds<NativeScalar>;
+        Vector<NativeBounds> result(box.dimension(), precision);
+        for (SizeType j = 0u; j != box.dimension(); ++j)
+            result.set(j, NativeBounds(Ariadne::med(box[j]), precision));
+        return result;
+    }
+}
+
+template<class NativeScalar>
+IntegrationDetail::TypedSeriesDerivatives<NativeScalar> native_classical_series_centre(
+    const ValidatedVectorMultivariateFunction& field, const IntegrationDetail::SeriesFlowChart& chart,
+    DegreeType truncation_degree, typename NativeScalar::PrecisionType precision) {
+    using NativeBounds = Bounds<NativeScalar>;
+    const auto centre = series_chart_centres<NativeScalar>(chart.initial, precision);
+    const auto parameters = series_chart_centres<NativeScalar>(chart.parameters, precision);
+    const NativeBounds clock(Dyadic(chart.time.lower_bound()), precision);
+    return classical_series_jet(field, centre, clock, parameters, truncation_degree);
+}
+
+template<class NativeScalar>
+IntegrationDetail::TypedSeriesDerivatives<NativeScalar> native_classical_series_ranges(
+    const ValidatedVectorMultivariateFunction& field, const IntegrationDetail::SeriesFlowChart& chart,
+    const IntegrationDetail::ClassicalSeriesBound<NativeScalar>& bound,
+    DegreeType truncation_degree, typename NativeScalar::PrecisionType precision) {
+    using NativeBounds = Bounds<NativeScalar>;
+    if constexpr (std::is_same_v<NativeScalar, FloatDP>) {
+        return classical_series_jet(field, cast_singleton(bound), cast_singleton(chart.time, dp),
+            cast_singleton(chart.parameters, dp), truncation_degree);
+    } else {
+        const NativeBounds clock(Dyadic(chart.time.lower_bound()), Dyadic(chart.time.upper_bound()), precision);
+        return classical_series_jet(field, bound, clock,
+            series_chart_intervals<NativeScalar>(chart.parameters, precision), truncation_degree);
+    }
+}
+
+} // namespace
+
+IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
+    const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
+    DegreeType truncation_degree) {
+    return native_classical_series_centre<FloatDP>(field, chart, truncation_degree, dp);
+}
+
+IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_range_derivatives(
+    const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
+    const UpperBoxType& bound, DegreeType truncation_degree) {
+    return native_classical_series_ranges<FloatDP>(field, chart, bound, truncation_degree, dp);
 }
 
 ValidatedVectorMultivariateTaylorFunctionModelDP IntegrationDetail::assemble_classical_series(
@@ -787,10 +839,12 @@ struct SeriesIndexLess {
 
 } // namespace
 
-IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::classical_series_coefficients(
-    const SeriesFlowChart& chart, const SeriesDerivatives& centre,
-    const SeriesDerivatives& ranges) {
-    using X = FloatDPBounds;
+namespace {
+template<class NativeScalar>
+IntegrationDetail::TypedSeriesCoefficientEvidence<NativeScalar> native_classical_series_coefficients(
+    const IntegrationDetail::SeriesFlowChart& chart, const IntegrationDetail::TypedSeriesDerivatives<NativeScalar>& centre,
+    const IntegrationDetail::TypedSeriesDerivatives<NativeScalar>& ranges) {
+    using NativeBounds = Bounds<NativeScalar>;
     const auto reference_domain = series_reference_domain(chart);
     const SizeType argument_count = reference_domain.dimension();
     const auto truncation_degree = ranges.degree();
@@ -802,17 +856,24 @@ IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::classical_series
     // Use the actual native scaling and degree selection, without choosing
     // midpoints or accumulating uniform errors.
     const auto [scaled_centre, scaled_ranges] =
-        scaled_classical_series_derivatives<FloatDP>(reference_domain, centre, ranges);
-    SeriesCoefficientEvidence evidence{reference_domain, {}};
+        scaled_classical_series_derivatives<NativeScalar>(reference_domain, centre, ranges);
+    IntegrationDetail::TypedSeriesCoefficientEvidence<NativeScalar> evidence{reference_domain, {}};
     evidence.coefficients.resize(ranges.result_size());
     for (SizeType component_index = 0u; component_index != ranges.result_size(); ++component_index) {
         auto& coefficients = evidence.coefficients[component_index];
-        visit_classical_series_terms<FloatDP>(scaled_centre[component_index], scaled_ranges[component_index],
+        visit_classical_series_terms<NativeScalar>(scaled_centre[component_index], scaled_ranges[component_index],
             truncation_degree, [&](const auto& index, const auto& coefficient) {
-                coefficients.emplace_back(MultiIndex(index), X(coefficient));
+                coefficients.emplace_back(MultiIndex(index), NativeBounds(coefficient));
             });
     }
     return evidence;
+}
+
+} // namespace
+
+IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::classical_series_coefficients(
+    const SeriesFlowChart& chart, const SeriesDerivatives& centre, const SeriesDerivatives& ranges) {
+    return native_classical_series_coefficients<FloatDP>(chart, centre, ranges);
 }
 
 IntegrationDetail::SeriesCoefficientEvidence IntegrationDetail::graded_series_coefficients(
@@ -854,28 +915,182 @@ FlowStepTaylorModelType IntegrationDetail::graded_series_reference(
         series_reference_domain(chart), sweeper));
 }
 
+namespace {
+
+template<class NativeScalar>
+std::optional<std::vector<NativeScalar>> native_series_polynomial_error(
+    const ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar>& point,
+    const IntegrationDetail::TypedSeriesCoefficientEvidence<NativeScalar>& evidence,
+    const Vector<Bounds<NativeScalar>>& observation) {
+    using NativeBounds = Bounds<NativeScalar>;
+    const auto precision = point.precision();
+    const auto& reference_domain = evidence.reference_domain;
+    if (!definitely(point.domain() == reference_domain) ||
+        point.result_size() != evidence.coefficients.size() ||
+        observation.size() != reference_domain.dimension()) {
+        throw std::invalid_argument("Series polynomial evidence uses an incompatible observation or reference");
+    }
+    const NativeScalar zero_value(0u, precision);
+    std::vector<NativeScalar> magnitudes;
+    magnitudes.reserve(observation.size());
+    for (SizeType axis_index = 0u; axis_index != observation.size(); ++axis_index) {
+        const auto& observed = observation[axis_index];
+        if (observed.precision() != precision || !is_finite(observed.lower_raw()) ||
+            !is_finite(observed.upper_raw()) ||
+            Dyadic(observed.lower_raw()) < Dyadic(reference_domain[axis_index].lower_bound()) ||
+            Dyadic(observed.upper_raw()) > Dyadic(reference_domain[axis_index].upper_bound()))
+            throw std::invalid_argument("Series numerical observation outside the reference chart");
+        const NativeBounds normalized = unscale(observed, reference_domain[axis_index]);
+        if (!is_finite(normalized.lower_raw()) || !is_finite(normalized.upper_raw())) {
+            return std::nullopt;
+        }
+        // Membership in the exact reference domain independently proves
+        // |normalized coordinate| <= 1, even if outward rounding exceeds it.
+        magnitudes.push_back(min(NativeScalar(1u, precision), abs(normalized).upper_raw()));
+    }
+    std::vector<NativeScalar> radii;
+    radii.reserve(point.result_size());
+    for (SizeType component_index = 0u; component_index != point.result_size(); ++component_index) {
+        const auto& model = point.model(component_index);
+        if (model.error().raw() != zero_value) {
+            throw std::invalid_argument("Series polynomial evidence requires a zero-error point reference");
+        }
+        // Merge the supports; absence is a zero coefficient, not missing
+        // uncertainty. In particular swept terms remain in the difference.
+        std::map<MultiIndex, NativeBounds, SeriesIndexLess> differences;
+        for (const auto& entry : evidence.coefficients[component_index]) {
+            if (entry.first.size() != observation.size()) {
+                throw std::invalid_argument("Invalid series evidence coefficient index");
+            }
+            const auto inserted = differences.emplace(entry.first, entry.second);
+            if (!inserted.second) {
+                throw std::invalid_argument("Duplicate series evidence coefficient index");
+            }
+        }
+        for (const auto& term : model.expansion()) {
+            const MultiIndex coefficient_index(term.index());
+            const NativeBounds coefficient(term.coefficient());
+            const auto found = differences.find(coefficient_index);
+            if (found == differences.end()) {
+                differences.emplace(coefficient_index, -coefficient);
+            } else {
+                found->second = found->second - coefficient;
+            }
+        }
+        NativeScalar radius(0u, precision);
+        for (const auto& entry : differences) {
+            const auto& coefficient = entry.second;
+            if (!is_finite(coefficient.lower_raw()) || !is_finite(coefficient.upper_raw())) {
+                return std::nullopt;
+            }
+            NativeScalar term_bound = abs(coefficient).upper_raw();
+            for (SizeType axis_index = 0u; axis_index != observation.size(); ++axis_index) {
+                for (DegreeType exponent_index = 0u; exponent_index != entry.first[axis_index]; ++exponent_index) {
+                    term_bound = mul(up, term_bound, magnitudes[axis_index]);
+                }
+            }
+            radius = add(up, radius, term_bound);
+            if (!is_finite(radius)) return std::nullopt;
+        }
+        radii.push_back(radius);
+    }
+    return radii;
+}
+
+
+//! \brief Certify the interpolation region from the expansion centre to every native observation.
+std::optional<Vector<FloatMPBounds>> mp_series_interpolation_bound(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::SeriesFlowChart& chart, const Vector<FloatMPBounds>& observation,
+    MultiplePrecision precision) {
+    const auto centres = series_chart_centres<FloatMP>(chart.initial, precision);
+    if (observation.size() != centres.size())
+        throw std::invalid_argument("Incompatible MP interpolation observation");
+    auto interpolation = observation;
+    for (SizeType j = 0u; j != observation.size(); ++j) {
+        const auto& value = observation[j];
+        if (value.precision() != precision || !is_finite(value.lower_raw()) ||
+            !is_finite(value.upper_raw()) ||
+            Dyadic(value.lower_raw()) < Dyadic(chart.initial[j].lower_bound()) ||
+            Dyadic(value.upper_raw()) > Dyadic(chart.initial[j].upper_bound()))
+            throw std::invalid_argument("MP interpolation observation outside reference chart");
+        interpolation.set(j, FloatMPBounds(min(value.lower_raw(), centres[j].lower_raw()),
+                                           max(value.upper_raw(), centres[j].upper_raw())));
+    }
+    return IntegrationDetail::try_native_solution_bound(bounder, field, chart, interpolation,
+        series_chart_intervals<FloatMP>(chart.parameters, precision), precision);
+}
+
+template<class NativeScalar>
+IntegrationDetail::TypedClassicalSeriesStepCandidate<NativeScalar> prepare_native_classical_series(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const IntegrationDetail::SeriesFlowChart& chart,
+    DegreeType field_jet_degree, const Sweeper<NativeScalar>& sweeper,
+    std::optional<NativeScalar> maximum_error) {
+    using NativePatch = ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar>;
+    const auto precision = sweeper.precision();
+    const auto n = chart.initial.dimension(), np = chart.parameters.dimension();
+    const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
+    if (mapping.result_size() != n || field.result_size() != n || field_jet_degree == 0u ||
+        (field.argument_size() != n + np && field.argument_size() != n + 1u + np) ||
+        chart.initial.is_empty() || !chart.initial.is_bounded() ||
+        chart.parameters.is_empty() || !chart.parameters.is_bounded() || !(duration > StepSizeType(0u)) ||
+        (maximum_error && (maximum_error->precision() != precision ||
+            !is_finite(*maximum_error) || *maximum_error < NativeScalar(0u, precision))))
+        throw std::invalid_argument("Invalid classical SERIES candidate configuration");
+    if constexpr (!std::is_same_v<NativeScalar, FloatDP>) {
+        if (IntegrationDetail::native_picard_model<NativePatch>(mapping).precision() != precision)
+            throw std::invalid_argument("Classical SERIES factory and carried precision differ");
+    }
+    auto global_bound = [&]() -> std::optional<IntegrationDetail::ClassicalSeriesBound<NativeScalar>> {
+        if constexpr (std::is_same_v<NativeScalar, FloatDP>)
+            return IntegrationDetail::try_series_interpolation_bound(bounder, field, chart, chart.initial);
+        else
+            return mp_series_interpolation_bound(bounder, field, chart,
+                series_chart_intervals<FloatMP>(chart.initial, precision), precision);
+    }();
+    auto centre = native_classical_series_centre<NativeScalar>(field, chart, field_jet_degree, precision);
+    // A centre-only reference is proposal data, not a certified flow.
+    const auto ranges = global_bound
+        ? native_classical_series_ranges<NativeScalar>(field, chart, *global_bound, field_jet_degree, precision)
+        : centre;
+    auto point = IntegrationDetail::series_point_reference(make_taylor_function_model(
+        series_reference_domain(chart), centre, ranges, sweeper));
+    return {duration, field, mapping, chart, field_jet_degree, maximum_error,
+            std::move(centre), std::move(global_bound), std::move(point)};
+}
+
+//! \brief Consume the same fixed reference and derivative theorem on every leaf.
+template<class NativeScalar>
+std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<NativeScalar>> certify_native_classical_observation(
+    const IntegrationDetail::TypedClassicalSeriesStepCandidate<NativeScalar>& candidate,
+    std::optional<IntegrationDetail::ClassicalSeriesBound<NativeScalar>> bound,
+    const Vector<Bounds<NativeScalar>>& observation) {
+    if (!bound) return std::nullopt;
+    const auto& chart = candidate.reference_chart;
+    const auto precision = candidate.point.precision();
+    const auto ranges = native_classical_series_ranges<NativeScalar>(
+        candidate.field, chart, *bound, candidate.field_jet_degree, precision);
+    const auto evidence = native_classical_series_coefficients<NativeScalar>(chart, candidate.centre, ranges);
+    auto radii = native_series_polynomial_error<NativeScalar>(candidate.point, evidence, observation);
+    if (!radii) return std::nullopt;
+    return IntegrationDetail::TypedClassicalSeriesLeafEvidence<NativeScalar>{std::move(*bound), std::move(*radii)};
+}
+
+} // namespace
+
 IntegrationDetail::ClassicalSeriesStepCandidate IntegrationDetail::prepare_classical_series_candidate(
     const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    DegreeType field_jet_degree, const Sweeper<FloatDP>& sweeper,
-    std::optional<FloatDP> maximum_error) {
-    if (mapping.result_size() != chart.initial.dimension() ||
-        field_jet_degree == 0u ||
-        (maximum_error && (!is_finite(*maximum_error) || *maximum_error < FloatDP(0u, dp)))) {
-        throw std::invalid_argument("Invalid classical SERIES candidate configuration");
-    }
-    const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
-    auto global_bound = try_series_interpolation_bound(bounder, field, chart, chart.initial);
-    auto centre = classical_series_centre_derivatives(field, chart, field_jet_degree);
-    // Retain native point selection if the global bound is available.
-    // Otherwise use the centre recurrence for proposal data ONLY.
-    // No globally valid derivative range is asserted in the latter case.
-    auto point = global_bound
-        ? classical_series_reference(chart, centre,
-              classical_series_range_derivatives(field, chart, *global_bound, field_jet_degree), sweeper)
-        : classical_series_reference(chart, centre, centre, sweeper);
-    return {duration, field, mapping, chart, field_jet_degree, maximum_error,
-            std::move(centre), std::move(global_bound), std::move(point)};
+    DegreeType field_jet_degree, const Sweeper<FloatDP>& sweeper, std::optional<FloatDP> maximum_error) {
+    return prepare_native_classical_series<FloatDP>(bounder, field, mapping, chart, field_jet_degree, sweeper, maximum_error);
+}
+
+IntegrationDetail::MPClassicalSeriesStepCandidate IntegrationDetail::prepare_classical_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType field_jet_degree, const Sweeper<FloatMP>& sweeper, std::optional<FloatMP> maximum_error) {
+    return prepare_native_classical_series<FloatMP>(bounder, field, mapping, chart, field_jet_degree, sweeper, maximum_error);
 }
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_classical_series_leaf(
@@ -884,22 +1099,35 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     const auto observation = cast_exact_box(UpperBoxType(
         candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)));
     const auto& chart = candidate.reference_chart;
-    if (!definitely(subset(observation, chart.initial))) {
+    if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Classical SERIES observation outside the reference chart");
-    }
-    // A cached root proof is used only for the identical observation.
     auto bound = definitely(observation == chart.initial)
         ? candidate.global_bound
         : try_series_interpolation_bound(bounder, candidate.field, chart, observation);
-    if (!bound) return std::nullopt;
-    const auto ranges = classical_series_range_derivatives(
-        candidate.field, chart, *bound, candidate.field_jet_degree);
-    const auto evidence = classical_series_coefficients(chart, candidate.centre, ranges);
-    // Interpolation coefficients retain the full native parameter domain.
-    auto radii = series_polynomial_error(candidate.point, evidence,
-        product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters));
-    if (!radii) return std::nullopt;
-    return ClassicalSeriesLeafEvidence{std::move(*bound), std::move(*radii)};
+    return certify_native_classical_observation<FloatDP>(candidate, std::move(bound),
+        cast_singleton(product(observation, chart.time, observed_parameters ? *observed_parameters : chart.parameters)));
+}
+
+std::optional<IntegrationDetail::TypedClassicalSeriesLeafEvidence<FloatMP>> IntegrationDetail::evaluate_classical_series_leaf(
+    const BounderInterface& bounder, const MPClassicalSeriesStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
+    const auto& chart = candidate.reference_chart;
+    const auto precision = candidate.point.precision();
+    const auto observed = cast_singleton(states);
+    const auto parameter_values = cast_singleton(parameters);
+    if (observed.size() != chart.initial.dimension() || parameter_values.size() != chart.parameters.dimension())
+        throw std::invalid_argument("Invalid native SERIES observation dimensions");
+    const auto root = series_chart_intervals<FloatMP>(chart.initial, precision);
+    bool same_root = true;
+    for (SizeType j = 0u; j != observed.size(); ++j)
+        if (observed[j].precision() != precision || observed[j].lower_raw() != root[j].lower_raw() ||
+            observed[j].upper_raw() != root[j].upper_raw()) same_root = false;
+    auto bound = same_root ? candidate.global_bound
+        : mp_series_interpolation_bound(bounder, candidate.field, chart, observed, precision);
+    const FloatMPBounds clock(Dyadic(chart.time.lower_bound()), Dyadic(chart.time.upper_bound()), precision);
+    return certify_native_classical_observation<FloatMP>(candidate, std::move(bound),
+        join(observed, clock, parameter_values));
 }
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::certify_classical_series_leaf(
@@ -1019,73 +1247,9 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
 std::optional<std::vector<FloatDP>> IntegrationDetail::series_polynomial_error(
     const FlowStepTaylorModelType& point, const SeriesCoefficientEvidence& evidence,
     const ExactBoxType& observation) {
-    using X = FloatDPBounds;
-    const auto& reference_domain = evidence.reference_domain;
-    if (!definitely(point.domain() == reference_domain) ||
-        point.result_size() != evidence.coefficients.size() ||
-        observation.dimension() != reference_domain.dimension() ||
-        definitely(observation.is_empty()) || !definitely(subset(observation, reference_domain))) {
-        throw std::invalid_argument("Series polynomial evidence uses an incompatible observation or reference");
-    }
-    const FloatDP zero_value(0u, dp);
-    std::vector<FloatDP> magnitudes;
-    magnitudes.reserve(observation.dimension());
-    for (SizeType axis_index = 0u; axis_index != observation.dimension(); ++axis_index) {
-        const X normalized = unscale(cast_singleton(observation[axis_index]), reference_domain[axis_index]);
-        if (!is_finite(normalized.lower_raw()) || !is_finite(normalized.upper_raw())) {
-            return std::nullopt;
-        }
-        // Membership in the exact reference domain independently proves
-        // |normalized coordinate| <= 1, even if outward rounding exceeds it.
-        magnitudes.push_back(min(FloatDP(1u, dp), abs(normalized).upper_raw()));
-    }
-    std::vector<FloatDP> radii;
-    radii.reserve(point.result_size());
-    for (SizeType component_index = 0u; component_index != point.result_size(); ++component_index) {
-        const auto& model = point.model(component_index);
-        if (model.error().raw() != zero_value) {
-            throw std::invalid_argument("Series polynomial evidence requires a zero-error point reference");
-        }
-        // Merge the supports; absence is a zero coefficient, not missing
-        // uncertainty. In particular swept terms remain in the difference.
-        std::map<MultiIndex, X, SeriesIndexLess> differences;
-        for (const auto& entry : evidence.coefficients[component_index]) {
-            if (entry.first.size() != observation.dimension()) {
-                throw std::invalid_argument("Invalid series evidence coefficient index");
-            }
-            const auto inserted = differences.emplace(entry.first, entry.second);
-            if (!inserted.second) {
-                throw std::invalid_argument("Duplicate series evidence coefficient index");
-            }
-        }
-        for (const auto& term : model.expansion()) {
-            const MultiIndex coefficient_index(term.index());
-            const X coefficient(term.coefficient());
-            const auto found = differences.find(coefficient_index);
-            if (found == differences.end()) {
-                differences.emplace(coefficient_index, -coefficient);
-            } else {
-                found->second = found->second - coefficient;
-            }
-        }
-        FloatDP radius(0u, dp);
-        for (const auto& entry : differences) {
-            const auto& coefficient = entry.second;
-            if (!is_finite(coefficient.lower_raw()) || !is_finite(coefficient.upper_raw())) {
-                return std::nullopt;
-            }
-            FloatDP term_bound = abs(coefficient).upper_raw();
-            for (SizeType axis_index = 0u; axis_index != observation.dimension(); ++axis_index) {
-                for (DegreeType exponent_index = 0u; exponent_index != entry.first[axis_index]; ++exponent_index) {
-                    term_bound = mul(up, term_bound, magnitudes[axis_index]);
-                }
-            }
-            radius = add(up, radius, term_bound);
-            if (!is_finite(radius)) return std::nullopt;
-        }
-        radii.push_back(radius);
-    }
-    return radii;
+    if (definitely(observation.is_empty()) || !definitely(subset(observation, evidence.reference_domain)))
+        throw std::invalid_argument("Series polynomial evidence uses an incompatible observation");
+    return native_series_polynomial_error<FloatDP>(point, evidence, cast_singleton(observation));
 }
 
 //! \brief Native self-bounding proposal domain, independent of proof acceptance.

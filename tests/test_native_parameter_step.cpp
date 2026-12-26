@@ -8757,6 +8757,57 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Exercise the ordinary native Picard producer transaction.
+    //! \brief Classical SERIES uses native jets and one retained reference through public continuation.
+    void test_mp_classical_series_public_continuation() {
+        using NativePatch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using NativeBounds = FloatMPBounds;
+        const ExactBoxType initial{{0.125_x, 0.1875_x}};
+        const ExactBoxType parameters{{0.5_x, 0.75_x}};
+        const auto chart = product(initial, parameters);
+        const StepSizeType start(0.5_x), duration(0.03125_x);
+        const auto clock = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{clock + parameter});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            TaylorSeriesIntegrator solver(StepMaximumError(1e-6), Order(4u));
+            solver.set_function_factory(ValidatedFunctionPatchFactory(
+                new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper)));
+            const FloatMP limit(0x1p-10_x, precision);
+            const ValidatedIntegrationRequest request(field, initial, start, suggest(duration), parameters);
+            const Vector<NativeBounds> wide{NativeBounds(Dyadic(-1), Dyadic(2), precision)};
+            const auto first = solver.step_native(request.with_native_mp_bounding_box(wide), limit);
+            const auto second = solver.step_native(
+                ValidatedIntegrationRequest(field, first, suggest(duration)).with_native_mp_bounding_box(wide), limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), duration);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), duration);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            for (const auto* result : {&first, &second}) {
+                const auto* endpoint = dynamic_cast<const NativePatch*>(result->evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->domain(), chart);
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                const NativeBounds elapsed(result->final_time() - start, precision), initial_clock(start, precision);
+                for (const auto& a : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
+                    for (const auto& b : {parameters[0u].lower_bound(), parameters[0u].upper_bound()}) {
+                        const NativeBounds x(Dyadic(a), precision), p(Dyadic(b), precision);
+                        const auto exact = x + elapsed * (p + initial_clock) + hlf(elapsed * elapsed);
+                        ARIADNE_TESTING_PROVE(refines(exact, (*endpoint)(Vector<NativeBounds>{x, p})[0u]));
+                    }
+                }
+            }
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                solver.step_native(request, FloatMP(0x1p-10_x, other)));
+            const Vector<NativeBounds> excludes_future{NativeBounds(Dyadic(0), Dyadic(0.1875_x), precision)};
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                solver.step_native(request.with_native_mp_bounding_box(excludes_future), limit));
+        }
+    }
+
     void test_mp_picard_common_producer() {
         using namespace Ariadne::IntegrationDetail;
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -10421,6 +10472,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_prepared_retry);

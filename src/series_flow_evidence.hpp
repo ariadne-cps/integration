@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <type_traits>
 #include <vector>
 
 #include "algebra/algebra.hpp"
@@ -46,7 +47,9 @@ namespace Ariadne::IntegrationDetail {
 
 inline const TwoExp SERIES_SWEEP_THRESHOLD_RATIO = TwoExp(-10);
 
-using SeriesDerivatives = Vector<Differential<FloatDPBounds>>;
+template<class NativeScalar>
+using TypedSeriesDerivatives = Vector<Differential<Bounds<NativeScalar>>>;
+using SeriesDerivatives = TypedSeriesDerivatives<FloatDP>;
 using GradedSeriesDerivatives = Vector<Graded<Differential<FloatDPBounds>>>;
 
 //! \brief Certify the full forward interpolation region for a SERIES observation.
@@ -119,10 +122,13 @@ GradedSeriesDerivatives graded_affine_series_range_derivatives(
 //! on those arguments for which the range-derivative proof is valid.
 //! The domain identifies the scaling and expansion centre, NOT the set
 //! on which the differential equation has been certified.
-struct SeriesCoefficientEvidence {
+template<class NativeScalar>
+struct TypedSeriesCoefficientEvidence {
     ExactBoxType reference_domain;
-    std::vector<std::vector<std::pair<MultiIndex, FloatDPBounds>>> coefficients;
+    std::vector<std::vector<std::pair<MultiIndex, Bounds<NativeScalar>>>> coefficients;
 };
+
+using SeriesCoefficientEvidence = TypedSeriesCoefficientEvidence<FloatDP>;
 
 //! \brief Evidence captured by the actual native coefficient assembly.
 //! \details The retained point is on the original symmetric scaling, BEFORE
@@ -197,20 +203,28 @@ std::optional<std::vector<FloatDP>> series_polynomial_error(
 //! a prerequisite for preparing a candidate. If unavailable, the centre
 //! jet supplies a point proposal through the same native assembly.
 //! Neither proposal has a certified remainder until the leaf proofs succeed.
-struct ClassicalSeriesStepCandidate {
+template<class NativeScalar>
+using ClassicalSeriesBound = std::conditional_t<std::is_same_v<NativeScalar, FloatDP>,
+    UpperBoxType, Vector<Bounds<NativeScalar>>>;
+
+template<class NativeScalar>
+struct TypedClassicalSeriesStepCandidate {
     StepSizeType duration;
     ValidatedVectorMultivariateFunction field;
     ValidatedVectorMultivariateFunctionPatch mapping;
     SeriesFlowChart reference_chart;
     DegreeType field_jet_degree;
-    std::optional<FloatDP> maximum_error;
-    SeriesDerivatives centre;
-    std::optional<UpperBoxType> global_bound;
-    ValidatedVectorMultivariateTaylorFunctionModelDP point;
+    std::optional<NativeScalar> maximum_error;
+    TypedSeriesDerivatives<NativeScalar> centre;
+    std::optional<ClassicalSeriesBound<NativeScalar>> global_bound;
+    ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar> point;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };
+
+using ClassicalSeriesStepCandidate = TypedClassicalSeriesStepCandidate<FloatDP>;
+using MPClassicalSeriesStepCandidate = TypedClassicalSeriesStepCandidate<FloatMP>;
 
 //! \brief Prepare exactly one point polynomial at the requested duration.
 //! \pre The reference initial box contains the carried state image; the
@@ -222,10 +236,25 @@ ClassicalSeriesStepCandidate prepare_classical_series_candidate(
     std::optional<FloatDP> maximum_error);
 
 //! \brief Numerical proof data for the same point on one carried leaf.
-struct ClassicalSeriesLeafEvidence {
-    UpperBoxType interpolation_bound;
-    std::vector<FloatDP> radii;
+template<class NativeScalar>
+struct TypedClassicalSeriesLeafEvidence {
+    ClassicalSeriesBound<NativeScalar> interpolation_bound;
+    std::vector<NativeScalar> radii;
 };
+using ClassicalSeriesLeafEvidence = TypedClassicalSeriesLeafEvidence<FloatDP>;
+
+//! \brief Prepare the same classical SERIES reference in actual MP arithmetic.
+MPClassicalSeriesStepCandidate prepare_classical_series_candidate(
+    const BounderInterface& bounder, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    DegreeType field_jet_degree, const Sweeper<FloatMP>& sweeper,
+    std::optional<FloatMP> maximum_error);
+
+//! \brief Certify a leaf using its native state and parameter observations.
+std::optional<TypedClassicalSeriesLeafEvidence<FloatMP>> evaluate_classical_series_leaf(
+    const BounderInterface& bounder, const MPClassicalSeriesStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
 
 //! \brief Evaluate a finite native error certificate without a tolerance test.
 //! \details A result may exceed the configured budget; nullopt indicates
