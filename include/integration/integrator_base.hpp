@@ -188,11 +188,18 @@ class IntegratorBase : public IntegratorInterface {
     Void set_affine_preconditioning(AffinePreconditioningStrategy strategy,
                                     const ExactDouble& physical_maximum_error,
                                     const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
+    //! \brief Configure the physical error budget at an explicit native MP bit count.
+    //! \details This budget is independent of the local numerical tolerance.
+    Void set_native_affine_preconditioning(AffinePreconditioningStrategy strategy,
+                                    const FloatMP& physical_maximum_error,
+                                    const MinimumStepSize& minimum_step = DEFAULT_MINIMUM_STEP_SIZE);
     //! \brief Disable affine continuation (ordinary numerical step).
     //! \details Direct flow_step calls are native operations regardless of this configuration.
     Void clear_affine_preconditioning();
     std::optional<AffinePreconditioningStrategy> affine_preconditioning() const;
     ExactDouble affine_physical_maximum_error() const;
+    //! \brief Return the native MP budget; embed legacy exact dyadic limits outward.
+    FloatMP native_affine_physical_maximum_error(MultiplePrecision precision) const;
     ExactDouble affine_minimum_step() const;
     //! \brief Override the bounder for explicit affine bounding paths.
     //! \details Used for prescribed timed and correlated equations and explicit autonomous kernels.
@@ -478,7 +485,7 @@ class IntegratorBase : public IntegratorInterface {
     std::optional<Matrix<FloatMPBounds>> _native_directional_directions;
     struct AffineConfiguration {
         AffinePreconditioningStrategy strategy;
-        ExactDouble physical_maximum_error;
+        std::variant<ExactDouble, FloatMP> physical_maximum_error;
         MinimumStepSize minimum_step;
     };
     ValidatedFunctionPatchFactory _function_factory;

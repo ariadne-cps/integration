@@ -152,6 +152,10 @@ Void export_integrators(pybind11::module& module) {
         .def("set_directional_directions", &IntegratorBase::set_directional_directions, pybind11::arg("directions"))
         .def("clear_directional_directions", &IntegratorBase::clear_directional_directions)
         .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioningStrategy strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
+        .def("set_native_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioningStrategy strategy, const FloatMP& maximum_error, const ExactDouble& minimum_step) {
+            integrator.set_native_affine_preconditioning(strategy, maximum_error, MinimumStepSize(minimum_step));
+        }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
+        .def("native_affine_physical_maximum_error", &IntegratorBase::native_affine_physical_maximum_error, pybind11::arg("precision"))
         .def("clear_affine_preconditioning", &IntegratorBase::clear_affine_preconditioning)
         .def("affine_preconditioning", &IntegratorBase::affine_preconditioning)
         .def("affine_physical_maximum_error", &IntegratorBase::affine_physical_maximum_error)

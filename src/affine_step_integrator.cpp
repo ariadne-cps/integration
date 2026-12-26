@@ -84,13 +84,17 @@ PhysicalReachSlabs physical_reach_slabs(
     return {std::move(maps), std::move(*tube)};
 }
 
-template<class Raw = FloatDP>
+template<class Raw = FloatDP, class Tolerance = ExactDouble>
 void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& field,
                                     const PreconditionedState& previous,
                                     const ExactBoxType& parameters,
                                     bool timed,
-                                    const ExactDouble& tolerance,
+                                    const Tolerance& tolerance,
                                     bool external_conditioning = false) {
+    const bool positive_tolerance = [&]() {
+        if constexpr (std::is_same_v<Tolerance, ExactDouble>) return tolerance > 0.0_x;
+        else return is_finite(tolerance) && tolerance > Raw(0u, tolerance.precision());
+    }();
     const SizeType n = previous.native_centre<Raw>().size();
     const SizeType np = parameters.dimension();
     const auto& mapping = previous.normalised_mapping();
@@ -100,7 +104,7 @@ void check_preconditioned_arguments(const ValidatedVectorMultivariateFunction& f
         (!external_conditioning && np != 0u && mapping.argument_size() < n + np) ||
         previous.local_domain().dimension() != n ||
         previous.native_linear_map<Raw>().row_size() != n || previous.native_linear_map<Raw>().column_size() != n ||
-        !(tolerance > 0.0_x)) {
+        !positive_tolerance) {
         throw std::invalid_argument("Incompatible preconditioned equation arguments or tolerance");
     }
     const auto [native_range, precision] = IntegrationDetail::native_step_map_range<Raw>(mapping);
@@ -1012,7 +1016,10 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         }
     }
     const auto& configuration = *_affine_configuration;
-    const auto physical_limit = Bounds<Raw>(Dyadic(configuration.physical_maximum_error), precision).lower_raw();
+    const auto physical_limit = [&]() {
+        if constexpr (mp) return this->native_affine_physical_maximum_error(precision);
+        else return Raw(this->affine_physical_maximum_error(), precision);
+    }();
     if (!is_finite(physical_limit) || !(physical_limit > Raw(0u, precision)))
         throw std::invalid_argument("Physical affine budget is not positive at selected precision");
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
@@ -1142,7 +1149,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         const auto& native_parameters = conditioning ? conditioning->domain : parameters;
         const bool numerical_timed = external || request.has_explicit_time();
         check_preconditioned_arguments<Raw>(physical_equation, state, native_parameters,
-                                       numerical_timed, configuration.physical_maximum_error, external);
+                                       numerical_timed, physical_limit, external);
         const auto transformed = precondition_native_vector_field<Raw>(physical_equation, centre, linear_map);
         const auto start = external ? StepSizeType(0u) : request.initial_time();
         // Completion may need to restore stationary rows using named shared
@@ -1455,21 +1462,21 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                         return conditioned_preconditioned_flow_step(
                             *local, affine_bounder(), *field, state, request.initial_clock(),
                             request.parameter_mapping(), suggest(duration), strategy,
-                            configuration.physical_maximum_error, configuration.minimum_step, coordinated);
+                            this->affine_physical_maximum_error(), configuration.minimum_step, coordinated);
                     }
                     if (request.has_explicit_time()) {
                         return timed_preconditioned_flow_step(*local, affine_bounder(), *field, state,
                                                               request.initial_time(), duration, parameters, strategy,
-                                                              configuration.physical_maximum_error,
+                                                              this->affine_physical_maximum_error(),
                                                               request.step_size_is_maximum(), configuration.minimum_step, coordinated);
                     }
                     if (coordinated != nullptr) {
                         return native_preconditioned_flow_step(*local, *field, state, suggest(duration), strategy,
-                                                               configuration.physical_maximum_error, request.initial_time(), configuration.minimum_step,
+                                                               this->affine_physical_maximum_error(), request.initial_time(), configuration.minimum_step,
                                                                coordinated, request.step_size_is_maximum());
                     }
                     return local->_affine_autonomous_step(*field, state, suggest(duration),
-                                                          strategy, configuration.physical_maximum_error, request.initial_time(),
+                                                          strategy, this->affine_physical_maximum_error(), request.initial_time(),
                                                           configuration.minimum_step);
                 }
 

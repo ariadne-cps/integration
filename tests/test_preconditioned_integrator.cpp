@@ -640,6 +640,38 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Independent native physical budgets retain sub-binary64 bits.
+    Void test_native_mp_affine_budget() {
+        const auto precision = MultiplePrecision(128_bits);
+        const auto other = MultiplePrecision(53_bits);
+        const FloatMP base(0.125_x, precision), delta(0x1p-80_x, precision);
+        const FloatMP budget = add(up, base, delta);
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const ValidatedIntegrationRequest request(field, chart, suggest(StepSizeType(0.03125_x)));
+        TaylorPicardIntegrator solver(StepMaximumError(1e-6));
+        solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.125));
+        const auto embedded = solver.native_affine_physical_maximum_error(precision);
+        ARIADNE_TESTING_EXPECT_EQUAL(embedded, base);
+        solver.set_native_mp_sweeper(TrivialSweeper<FloatMP>(precision));
+        solver.set_native_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, budget);
+        const auto retained = solver.native_affine_physical_maximum_error(precision);
+        ARIADNE_TESTING_EXPECT_EQUAL(retained, budget);
+        ARIADNE_TESTING_PROVE(retained > base);
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.affine_physical_maximum_error());
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.native_affine_physical_maximum_error(other));
+        const auto step = solver.step_native(request, base);
+        ARIADNE_TESTING_PROVE(step.has_affine_continuation());
+        const auto result_precision = step.native_precision();
+        ARIADNE_TESTING_EXPECT_EQUAL(std::get<MultiplePrecision>(result_precision), precision);
+        solver.set_native_mp_sweeper(TrivialSweeper<FloatMP>(other));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step_native(request, FloatMP(0.125_x, other)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step_at_precision(request, IntegrationStepSelection(dp)));
+        solver.clear_affine_preconditioning();
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, solver.native_affine_physical_maximum_error(precision));
+    }
+
     //! \brief Retain DP and MP geometry in the same continuation object.
     Void test_native_affine_continuation_storage() {
         using namespace IntegrationDetail;
@@ -2321,6 +2353,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_field);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_stationary_restoration);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_continuation_frame);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_budget);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_affine_continuation_storage);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_reconditioning_policy);

@@ -225,6 +225,20 @@ Void IntegratorBase::set_affine_preconditioning(
     _affine_configuration.emplace(AffineConfiguration{strategy, physical_maximum_error, minimum_step});
 }
 
+Void IntegratorBase::set_native_affine_preconditioning(
+    AffinePreconditioningStrategy strategy, const FloatMP& physical_maximum_error,
+    const MinimumStepSize& minimum_step) {
+    if ((strategy != AffinePreconditioningStrategy::TRANSLATE &&
+         strategy != AffinePreconditioningStrategy::QR) ||
+        !is_finite(physical_maximum_error) ||
+        !(physical_maximum_error > FloatMP(0u, physical_maximum_error.precision())) ||
+        !std::isfinite(minimum_step.value().get_d()) ||
+        !(minimum_step.value() > 0.0_x)) {
+        throw std::invalid_argument("Invalid native affine preconditioning configuration");
+    }
+    _affine_configuration.emplace(AffineConfiguration{strategy, physical_maximum_error, minimum_step});
+}
+
 Void IntegratorBase::clear_affine_preconditioning() { _affine_configuration.reset(); }
 
 std::optional<AffinePreconditioningStrategy> IntegratorBase::affine_preconditioning() const {
@@ -238,7 +252,23 @@ ExactDouble IntegratorBase::affine_physical_maximum_error() const {
     if (!_affine_configuration) {
         throw std::logic_error("Affine preconditioning is disabled");
     }
-    return _affine_configuration->physical_maximum_error;
+    const auto* exact = std::get_if<ExactDouble>(&_affine_configuration->physical_maximum_error);
+    if (!exact) throw std::invalid_argument("Affine physical budget uses native MP arithmetic");
+    return *exact;
+}
+
+FloatMP IntegratorBase::native_affine_physical_maximum_error(MultiplePrecision precision) const {
+    if (!_affine_configuration)
+        throw std::logic_error("Affine preconditioning is disabled");
+    const auto& budget = _affine_configuration->physical_maximum_error;
+    if (const auto* native = std::get_if<FloatMP>(&budget)) {
+        if (native->precision() != precision)
+            throw std::invalid_argument("Affine physical budget and selected arithmetic differ");
+        return *native;
+    }
+    // A legacy exact dyadic allowance is embedded conservatively into the
+    // selected arithmetic, never increased by rounding.
+    return FloatMP(Dyadic(std::get<ExactDouble>(budget)), down, precision);
 }
 
 ExactDouble IntegratorBase::affine_minimum_step() const {
@@ -321,6 +351,12 @@ ValidatedIntegrationStep IntegratorBase::step_native(
 Void IntegratorBase::_validate_step_precision(
     const ValidatedIntegrationRequest& request, const FloatMP* native_limit) const {
     this->_validate_directional_request(request, native_limit);
+    if (_affine_configuration) {
+        if (native_limit != nullptr)
+            (void)this->native_affine_physical_maximum_error(native_limit->precision());
+        else
+            (void)this->affine_physical_maximum_error();
+    }
     using MPFactory = ScaledFunctionPatchFactory<ValidatedTaylorModelMP>;
     using MPVector = ValidatedVectorMultivariateTaylorFunctionModelMP;
     using MPScalar = ValidatedScalarMultivariateTaylorFunctionModelMP;

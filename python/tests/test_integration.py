@@ -53,6 +53,9 @@ class TestValidatedSteps(unittest.TestCase):
         limit = FloatMP(exact(0.125), precision)
         threshold = FloatMP(exact(0.000030517578125), precision)
         solver.set_native_mp_sweeper(precision, degree=4, threshold=threshold)
+        solver.set_native_affine_preconditioning(AffinePreconditioningStrategy.TRANSLATE, limit)
+        self.assertEqual(solver.native_affine_physical_maximum_error(precision), limit)
+        solver.clear_affine_preconditioning()
         solver.set_native_directional_directions(FloatMPBoundsMatrix([[1, 1]], precision))
         trial, trial_limit = solver.with_native_local_accuracy(
             limit, NativeMPLocalAccuracyProposal(absolute_sweep_threshold=threshold))
