@@ -8173,7 +8173,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \\brief Non-affine MP conditioning retains the original chart and correlated fibres.
-    void test_mp_public_interval_conditioning() {
+    void check_mp_public_nonaffine_conditioning(bool symbolic) {
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -8189,12 +8189,18 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
             const B one(1u, precision), two(2u, precision), shift(delta);
             const auto id = M::identity(chart, exact);
-            const ValidatedVectorMultivariateFunctionPatch mapping(M({id.get(0u) + two + shift}));
+            const FloatMP initial_radius(symbolic ? 0x1p-12_x : 0.0_x, precision);
+            M initial({id.get(0u) + two + shift});
+            if (symbolic)
+                initial.model(0u).set_error(FloatMPError(initial_radius));
+            const ValidatedVectorMultivariateFunctionPatch mapping(initial);
             const ValidatedScalarMultivariateFunctionPatch clock(id.get(0u) + one + shift);
             const ValidatedVectorMultivariateFunctionPatch parameters(M({-id.get(0u) + one + shift}));
             TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
                 DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
             solver.set_function_factory(factory);
+            if (symbolic)
+                solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
             const FloatMP limit(0.0009765625_x, precision);
             const auto request = ValidatedIntegrationRequest::with_conditioning(
                 field, mapping, clock, parameters, suggest(h));
@@ -8207,6 +8213,17 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 field, first, next_clock, parameters, suggest(h)), limit);
             for (const auto* result : {&first, &second}) {
                 ARIADNE_TESTING_PROVE(!result->has_affine_continuation());
+                if (symbolic) {
+                    const auto* flow = result->native_symbolic_continuation<FloatMP>();
+                    ARIADNE_TESTING_REQUIRE(flow != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(flow->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(flow->evolve_model().domain(), chart);
+                    const auto middle = flow->reach_section(hlf(result->time_step()));
+                    ARIADNE_TESTING_EXPECT_EQUAL(middle.domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(middle.precision(), precision);
+                } else {
+                    ARIADNE_TESTING_PROVE(!result->has_symbolic_continuation());
+                }
                 ARIADNE_TESTING_PROVE(!result->has_explicit_time());
                 ARIADNE_TESTING_EXPECT_EQUAL(result->constant_parameter_domain(), ExactBoxType(0u));
                 ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), StepSizeType(0u));
@@ -8225,7 +8242,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         const B u(Dyadic(a), precision), duration(elapsed, precision);
                         const auto value = (*native)(Vector<B>{u})[0u];
                         const B expected = u + two + shift + (two + shift + shift)*duration + hlf(sqr(duration));
-                        ARIADNE_TESTING_PROVE(refines(expected, value));
+                        // In the symbolic case an actual inherited remainder
+                        // must survive both steps and intermediate sections.
+                        ARIADNE_TESTING_PROVE(refines(expected - B(initial_radius), value));
+                        ARIADNE_TESTING_PROVE(refines(expected + B(initial_radius), value));
                         ARIADNE_TESTING_PROVE(sub(up, value.upper_raw(), value.lower_raw()) <
                             FloatMP(0.00390625_x, precision));
                     }
@@ -8246,6 +8266,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step_native(request, wrong_limit));
         }
     }
+
+    void test_mp_public_interval_conditioning() { check_mp_public_nonaffine_conditioning(false); }
+    void test_mp_public_symbolic_conditioning() { check_mp_public_nonaffine_conditioning(true); }
 
     void test_mp_public_affine_conditioning() { check_mp_public_affine_conditioning(false); }
     void test_mp_public_affine_symbolic_conditioning() { check_mp_public_affine_conditioning(true); }
@@ -11078,6 +11101,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_prescribed_tube);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_interval_conditioning);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);
