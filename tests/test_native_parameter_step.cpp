@@ -8802,7 +8802,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     const B narrowed = x0 + t + hlf(t*t);
                     const auto value = (*native)(Vector<B>{x0})[0u];
                     ARIADNE_TESTING_PROVE(refines(exact,value));
-                    ARIADNE_TESTING_PROVE(definitely(disjoint(narrowed,value)));
+                    ARIADNE_TESTING_PROVE(narrowed.upper_raw() < value.lower_raw() ||
+                                          value.upper_raw() < narrowed.lower_raw());
                     ARIADNE_TESTING_PROVE(native->error().raw() <= limit);
                 };
                 verify(first.evolve_model(),h);
@@ -8903,7 +8904,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
             const B sample(1.0625_x, precision);
             const B analytic = sample*exp(-B(duration,precision));
-            ARIADNE_TESTING_PROVE(!definitely(disjoint(analytic,(*native)(Vector<B>{sample})[0u])));
+            const B evaluated = (*native)(Vector<B>{sample})[0u];
+            ARIADNE_TESTING_PROVE(analytic.lower_raw() <= evaluated.upper_raw() &&
+                                  evaluated.lower_raw() <= analytic.upper_raw());
             ARIADNE_TESTING_PROVE(native->error().raw() <= limit);
         }
     }

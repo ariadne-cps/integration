@@ -251,7 +251,8 @@ class TestAffineExponentialStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(exact_y, values[1u]));
                 // The rational analytic value is itself rounded outward;
                 // require overlap and a genuinely small validated remainder.
-                ARIADNE_TESTING_PROVE(!definitely(disjoint(exact_x, values[0u])));
+                ARIADNE_TESTING_PROVE(exact_x.lower_raw() <= values[0u].upper_raw() &&
+                                      values[0u].lower_raw() <= exact_x.upper_raw());
                 ARIADNE_TESTING_PROVE(native->error().raw() <= tolerance);
             };
             verify(step.evolve_model(), h);
