@@ -119,7 +119,7 @@ Void export_integrators(pybind11::module& module) {
         // The pinned Algebra binding exports DP sweepers only. Construct the
         // native policy here, with no conversion of its numerical parameter.
         .def("set_native_mp_sweeper", [](IntegratorBase& integrator, MultiplePrecision precision,
-                std::optional<DegreeType> degree, std::optional<FloatMP> threshold,
+                std::optional<DegreeType> maximum_degree, std::optional<FloatMP> threshold,
                 std::optional<FloatMP> budget) {
             if (threshold && budget)
                 throw std::invalid_argument("Specify only one native sweep parameter");
@@ -127,14 +127,14 @@ Void export_integrators(pybind11::module& module) {
                 if (*value && ((*value)->precision() != precision || !is_finite(**value) ||
                     **value < FloatMP(0u, precision)))
                     throw std::invalid_argument("Invalid native sweep parameter");
-            if (budget && !degree)
+            if (budget && !maximum_degree)
                 throw std::invalid_argument("Native error budget requires a degree cap");
-            if (degree && budget)
-                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *degree, GradedSweepMode::ErrorBudget, *budget));
-            else if (degree && threshold)
-                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *degree, GradedSweepMode::Threshold, *threshold));
-            else if (degree)
-                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *degree));
+            if (maximum_degree && budget)
+                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *maximum_degree, GradedSweepMode::ErrorBudget, *budget));
+            else if (maximum_degree && threshold)
+                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *maximum_degree, GradedSweepMode::Threshold, *threshold));
+            else if (maximum_degree)
+                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *maximum_degree));
             else if (threshold)
                 integrator.set_native_mp_sweeper(ThresholdSweeper<FloatMP>(precision, *threshold));
             else
