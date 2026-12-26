@@ -353,11 +353,11 @@ using MPSelfBoundingSeriesCandidate = TypedSelfBoundingSeriesCandidate<FloatMP>;
 SelfBoundingSeriesCandidate prepare_self_bounding_series_candidate(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    DegreeType degree, const Sweeper<FloatDP>& sweeper);
+    DegreeType truncation_degree, const Sweeper<FloatDP>& sweeper);
 MPSelfBoundingSeriesCandidate prepare_self_bounding_series_candidate(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    DegreeType degree, const Sweeper<FloatMP>& sweeper);
+    DegreeType truncation_degree, const Sweeper<FloatMP>& sweeper);
 
 //! \brief Prove self-inclusion on the full interpolation region before accepting any error evidence.
 std::optional<ClassicalSeriesLeafEvidence> evaluate_self_bounding_series_leaf(

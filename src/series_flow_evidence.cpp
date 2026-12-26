@@ -1534,13 +1534,13 @@ template<class NativeScalar>
 IntegrationDetail::TypedSelfBoundingSeriesCandidate<NativeScalar> prepare_native_self_bounding_series(
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const IntegrationDetail::SeriesFlowChart& chart,
-    DegreeType degree, const Sweeper<NativeScalar>& sweeper) {
+    DegreeType truncation_degree, const Sweeper<NativeScalar>& sweeper) {
     using NativePatch = ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar>;
     using RangeBox = typename NativePatch::RangeType;
     const auto n = chart.initial.dimension(), np = chart.parameters.dimension();
     const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto precision = sweeper.precision();
-    if (degree == 0u || field.result_size() != n || mapping.result_size() != n ||
+    if (truncation_degree == 0u || field.result_size() != n || mapping.result_size() != n ||
         (field.argument_size() != n + np && field.argument_size() != n + np + 1u) ||
         chart.initial.is_empty() || !chart.initial.is_bounded() ||
         chart.parameters.is_empty() || !chart.parameters.is_bounded() || !(duration > StepSizeType(0u)))
@@ -1551,18 +1551,18 @@ IntegrationDetail::TypedSelfBoundingSeriesCandidate<NativeScalar> prepare_native
         // Validate even an inadmissible supplied tube before proposal construction.
         (void)IntegrationDetail::native_mp_supplied_flow_tube(chart, precision);
     }
-    auto centre = native_classical_series_centre<NativeScalar>(field, chart, degree, precision);
+    auto centre = native_classical_series_centre<NativeScalar>(field, chart, truncation_degree, precision);
     auto proposal = native_self_bounding_proposal<NativeScalar>(chart, centre, sweeper);
     const RangeBox proposed_range(proposal.range());
     // The widened centre-series range is conditional proposal data only.
     // In particular a finite range is not by itself a solution certificate.
     const auto ranges = finite_series_range<NativeScalar>(proposed_range, precision)
         ? native_classical_series_ranges<NativeScalar>(field, chart,
-            self_bounding_jet_range<NativeScalar>(proposed_range), degree, precision)
+            self_bounding_jet_range<NativeScalar>(proposed_range), truncation_degree, precision)
         : centre;
     auto point = IntegrationDetail::series_point_reference(make_taylor_function_model(
         series_reference_domain(chart), centre, ranges, sweeper));
-    return {duration, field, mapping, chart, degree, std::move(centre), std::move(proposal), std::move(point)};
+    return {duration, field, mapping, chart, truncation_degree, std::move(centre), std::move(proposal), std::move(point)};
 }
 
 //! \brief One conditional Taylor remainder and self-inclusion proof at either precision.
@@ -1657,14 +1657,14 @@ FlowStepTaylorModelType IntegrationDetail::self_bounding_series_proposal(
 
 IntegrationDetail::SelfBoundingSeriesCandidate IntegrationDetail::prepare_self_bounding_series_candidate(
     const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const SeriesFlowChart& chart, DegreeType degree, const Sweeper<FloatDP>& sweeper) {
-    return prepare_native_self_bounding_series<FloatDP>(field, mapping, chart, degree, sweeper);
+    const SeriesFlowChart& chart, DegreeType truncation_degree, const Sweeper<FloatDP>& sweeper) {
+    return prepare_native_self_bounding_series<FloatDP>(field, mapping, chart, truncation_degree, sweeper);
 }
 
 IntegrationDetail::MPSelfBoundingSeriesCandidate IntegrationDetail::prepare_self_bounding_series_candidate(
     const ValidatedVectorMultivariateFunction& field, const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const SeriesFlowChart& chart, DegreeType degree, const Sweeper<FloatMP>& sweeper) {
-    return prepare_native_self_bounding_series<FloatMP>(field, mapping, chart, degree, sweeper);
+    const SeriesFlowChart& chart, DegreeType truncation_degree, const Sweeper<FloatMP>& sweeper) {
+    return prepare_native_self_bounding_series<FloatMP>(field, mapping, chart, truncation_degree, sweeper);
 }
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence>
