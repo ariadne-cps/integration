@@ -138,6 +138,74 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Physical reconditioning is independent of the affine orientation.
+    //! \brief Native reconditioning decisions preserve bit count and shared directions.
+    Void test_native_mp_reconditioning_policy() {
+        using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+        using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType domain{{-1, 1}};
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const FloatMP zero(0u, precision), threshold(1u, precision);
+            const FloatMP radius = add(up, threshold, FloatMP(
+                precision.bits() == 53u ? 0x1p-45_x : 0x1p-80_x, precision));
+            const auto x = Scalar::coordinate(domain, 0u, exact);
+            const Patch polynomial({x, x});
+            auto ordinary = polynomial;
+            ordinary.model(1u).set_error(FloatMPError(radius));
+            const TypedAdaptiveReconditioningPolicy<FloatMP> policy({threshold});
+            const auto decision = policy.decide(ordinary, {true});
+            ARIADNE_TESTING_PROVE(decision.status == ReconditioningDecisionStatus::Ready);
+            ARIADNE_TESTING_REQUIRE(decision.plan.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(decision.state_error_axes, 1u);
+            const auto replacement = decision.plan->apply_native_vector(ordinary, decision.state_error_slots);
+            ARIADNE_TESTING_EXPECT_EQUAL(replacement.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(replacement.argument_size(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(replacement.model(1u).error().raw(), zero);
+            const Vector<B> sample{B(0.5_x, precision), B(1u, precision)};
+            ARIADNE_TESTING_PROVE(refines(B(0.5_x, precision)+B(radius), replacement(sample)[1u]));
+            const TypedAdaptiveReconditioningPolicy<FloatMP> quiet({radius});
+            ARIADNE_TESTING_PROVE(quiet.decide(ordinary).status == ReconditioningDecisionStatus::NotRequired);
+            const TypedAdaptiveReconditioningPolicy<FloatMP> capped({threshold, 1u});
+            ARIADNE_TESTING_PROVE(capped.decide(ordinary, {true}).status ==
+                ReconditioningDecisionStatus::ParameterLimitBlocked);
+
+            Matrix<FloatMP> generators(2u, 1u, radius);
+            generators[1u][0u] = -radius;
+            const State symbolic(polynomial, State::Remainder(Vector<FloatMP>(2u, zero),
+                generators, Vector<FloatMP>(2u, zero)), SymbolicRemainderPolicy(2u));
+            auto auxiliary = x;
+            auxiliary.model().set_error(FloatMPError(radius));
+            const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>> auxiliary_maps{
+                {auxiliary, true, threshold}};
+            const auto shared = policy.decide(symbolic, {true}, auxiliary_maps);
+            ARIADNE_TESTING_PROVE(shared.status == ReconditioningDecisionStatus::Ready && shared.auxiliary_pressure);
+            ARIADNE_TESTING_REQUIRE(shared.plan.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(shared.state_error_axes, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(shared.auxiliary_error_slots[0u].value(), 1u);
+            const auto exposed = shared.plan->apply_symbolic(symbolic);
+            const auto clock = shared.plan->apply_native_scalar(auxiliary, shared.auxiliary_error_slots[0u]);
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(clock.precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.domain(), clock.domain());
+            ARIADNE_TESTING_EXPECT_EQUAL(exposed.argument_size(), 3u);
+            const Vector<B> joint{B(0.5_x, precision), B(1u, precision), B(-1, precision)};
+            const auto values = exposed(joint);
+            ARIADNE_TESTING_PROVE(refines(B(0.5_x, precision)+B(radius), values[0u]));
+            ARIADNE_TESTING_PROVE(refines(B(0.5_x, precision)-B(radius), values[1u]));
+            ARIADNE_TESTING_PROVE(refines(B(0.5_x, precision)-B(radius), clock(joint)));
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            const TypedAdaptiveReconditioningPolicy<FloatMP> mismatched({FloatMP(1u, other)});
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, mismatched.decide(ordinary));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, mismatched.decide(symbolic));
+            const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>> wrong_trigger{
+                {auxiliary, true, FloatMP(1u, other)}};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, policy.decide(symbolic, {}, wrong_trigger));
+        }
+    }
+
     Void test_reconditioned_affine_restart() {
         using Scalar = ReconditioningPlan::ScalarPatch;
         using Patch = ReconditioningPlan::VectorPatch;
@@ -2174,6 +2242,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_affine_continuation_frame);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_affine_continuation_storage);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_reconditioned_affine_restart);
+    ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_native_mp_reconditioning_policy);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_affine_setter_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_original_affine_series_contracts);
     ARIADNE_TESTING_ADD_TEST(TestPreconditionedIntegrator, test_configured_affine_continuation);
