@@ -664,6 +664,12 @@ struct TypedNativeCoordinatedAccuracyCandidate
 
     void clear_completion_evidence() { attempt.clear_completion_evidence(); }
 
+    // Composition-only MP control retains the original native tolerance;
+    // without a local policy it can spend temporal, not local, retries.
+    bool supports_prepared_composition() const {
+        return configuration.targets.reach || configuration.targets.endpoint;
+    }
+
     std::optional<Proposal> initial_proposal(const Proposal& baseline,
                                              typename Raw::PrecisionType precision) const {
         if (!configuration.local) return std::nullopt;
@@ -675,7 +681,8 @@ struct TypedNativeCoordinatedAccuracyCandidate
                               const std::vector<std::vector<Raw>>& reaches,
                               const std::vector<Raw>& endpoint) {
         attempt.local_duration = duration;
-        if (!attempt.local || !configuration.local)
+        if (!configuration.local) return;
+        if (!attempt.local)
             throw std::logic_error("Missing native coordinated local proposal");
         attempt.local->reaches = reaches;
         attempt.local->endpoint = endpoint;
@@ -800,10 +807,15 @@ using NativeCoordinatedTrials = TypedCoordinatedNativeTrials<TypedNativeCoordina
 //! carried policy or parameterization (including fixed parameter domains).
 //! Advancing the same absolute clock does not require reset. Failed
 //! attempts leave history intact.
-class CoordinatedAccuracyController {
-    CoordinatedAccuracyConfiguration _configuration;
-    std::shared_ptr<const CoordinatedAccuracyHistory> _history;
-    CoordinatedAccuracyAttemptReport _attempt;
+template<class Raw, class Proposal>
+class TypedCoordinatedControllerState {
+  protected:
+    using Configuration = TypedCoordinatedAccuracyConfiguration<Raw>;
+    using History = TypedCoordinatedAccuracyHistory<Raw, Proposal>;
+    using Attempt = TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>;
+    Configuration _configuration;
+    std::shared_ptr<const History> _history;
+    Attempt _attempt;
 
     //! \brief Whether either branch requests fresh composition accuracy.
     bool has_composition_targets() const {
@@ -813,29 +825,23 @@ class CoordinatedAccuracyController {
 
   public:
     //! \brief Configure one independent controller, initially without history.
-    explicit CoordinatedAccuracyController(CoordinatedAccuracyConfiguration configuration)
+    explicit TypedCoordinatedControllerState(Configuration configuration)
         : _configuration(std::move(configuration)) {
         validate_coordinated_accuracy_configuration(_configuration);
         reset_history();
     }
 
-    //! \brief Compatibility constructor for the existing explicit experiment.
-    explicit CoordinatedAccuracyController(CoordinatedAccuracyTargets targets, unsigned retry_limit = 0u,
-                                           bool predict = false)
-        : CoordinatedAccuracyController(
-              CoordinatedAccuracyConfiguration{std::move(targets), retry_limit, predict, std::nullopt}) {}
-
     //! \brief Immutable numerical configuration.
-    const CoordinatedAccuracyConfiguration& configuration() const { return _configuration; }
+    const Configuration& configuration() const { return _configuration; }
 
     //! \brief Last accepted threshold proposals.
-    const CoordinatedThresholdSuggestions& suggestions() const { return _history->suggestions; }
+    const TypedCoordinatedThresholdSuggestions<Raw>& suggestions() const { return _history->suggestions; }
 
     //! \brief Last accepted native trial proposal (if prediction is enabled).
-    const std::optional<LocalAccuracyProposal>& local_suggestion() const { return _history->local; }
+    const std::optional<Proposal>& local_suggestion() const { return _history->local; }
 
     //! \brief Candidate evidence, not the accepted proposal history.
-    const CoordinatedAccuracyAttemptReport& last_attempt() const { return _attempt; }
+    const Attempt& last_attempt() const { return _attempt; }
 
     //! \brief Propose an upper duration without changing the accepted history.
     StepSizeType propose_maximum_duration(const StepSizeType& remaining) const {
@@ -847,12 +853,24 @@ class CoordinatedAccuracyController {
 
     //! \brief Reset all accepted proposals, retaining the last attempt for diagnosis.
     void reset_history() {
-        CoordinatedAccuracyHistory initial;
+        History initial;
         if (_configuration.duration) {
             initial.duration.emplace(_configuration.duration->cap, _configuration.duration->growth_interval);
         }
-        _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(initial));
+        _history = std::make_shared<const History>(std::move(initial));
     }
+
+};
+
+//! \brief DP owner, with its established legacy API and reconditioning adapter.
+class CoordinatedAccuracyController
+    : public TypedCoordinatedControllerState<FloatDP, LocalAccuracyProposal> {
+    using Base = TypedCoordinatedControllerState<FloatDP, LocalAccuracyProposal>;
+  public:
+    using Base::Base;
+    explicit CoordinatedAccuracyController(CoordinatedAccuracyTargets targets, unsigned retry_limit = 0u,
+                                           bool predict = false)
+        : Base(CoordinatedAccuracyConfiguration{std::move(targets), retry_limit, predict, std::nullopt}) {}
 
     //! \brief Perform one requested step; retain rejected records separately.
     ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
@@ -875,6 +893,24 @@ class CoordinatedAccuracyController {
         const AdaptiveReconditioningPolicy& reconditioning,
         const std::vector<bool>& protected_axes = {},
         const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {});
+};
+
+//! \brief Explicit MP owner of the same immutable proposal history and diagnostics.
+class NativeMPCoordinatedAccuracyController
+    : public TypedCoordinatedControllerState<FloatMP, TypedNativeLocalAccuracyProposal<FloatMP>> {
+    using Base = TypedCoordinatedControllerState<FloatMP, TypedNativeLocalAccuracyProposal<FloatMP>>;
+    FloatMP _native_limit;
+  public:
+    NativeMPCoordinatedAccuracyController(TypedCoordinatedAccuracyConfiguration<FloatMP> configuration,
+                                          FloatMP native_limit)
+        : Base(std::move(configuration)), _native_limit(std::move(native_limit)) {
+        if (!is_finite(_native_limit) || !(_native_limit > FloatMP(0u, _native_limit.precision())))
+            throw std::invalid_argument("Native MP controller requires a finite positive tolerance");
+        validate_coordinated_accuracy_precision(_configuration, _native_limit.precision());
+    }
+
+    const FloatMP& native_limit() const { return _native_limit; }
+    ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
 };
 
 } // namespace Ariadne::IntegrationDetail

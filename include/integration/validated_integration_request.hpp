@@ -42,6 +42,7 @@ namespace Ariadne {
 
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
+class NativeMPCoordinatedAccuracyController;
 struct NumericalProducerTestAccess;
 struct CertifiedFlowBoundAccess;
 }
@@ -92,6 +93,7 @@ class ValidatedIntegrationRequest {
     std::optional<UpperBoxType> _affine_local_bound;
     friend class IntegratorBase;
     friend class IntegrationDetail::CoordinatedAccuracyController;
+    friend class IntegrationDetail::NativeMPCoordinatedAccuracyController;
     friend struct IntegrationDetail::NumericalProducerTestAccess;
     friend struct IntegrationDetail::CertifiedFlowBoundAccess;
     bool _maximum_step = false;

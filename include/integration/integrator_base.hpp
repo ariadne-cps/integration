@@ -49,6 +49,7 @@ struct PreconditionedFlowStep;
 
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
+class NativeMPCoordinatedAccuracyController;
 template<class Raw> class NumericalProducerInterface;
 using NumericalProducer = NumericalProducerInterface<FloatDP>;
 class PreparedNumericalStep;
@@ -299,6 +300,7 @@ class IntegratorBase : public IntegratorInterface {
         const std::vector<bool>&, const std::vector<ReconditioningAuxiliaryMap>&) const;
 
     friend class IntegrationDetail::CoordinatedAccuracyController;
+    friend class IntegrationDetail::NativeMPCoordinatedAccuracyController;
     friend class InclusionIntegratorFactory;
     //! \brief Common numerical dispatch, with optional fresh-error accuracy evidence.
     ValidatedIntegrationStep _dispatch_step(

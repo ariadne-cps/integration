@@ -121,8 +121,10 @@ struct PreparedCoordinatedCompletion {
     }
 
     SizeType maximum_restarts() const {
-        return candidate ? SizeType(candidate->configuration.local->retry_limit +
-                                    candidate->configuration.retry_limit) : SizeType(0u);
+        if (candidate == nullptr) return SizeType(0u);
+        const auto& configuration = candidate->configuration;
+        return SizeType(configuration.retry_limit +
+            (configuration.local ? configuration.local->retry_limit : 0u));
     }
 
     //! \brief Replace a producer only after all old candidates/proofs left scope.
@@ -193,8 +195,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
             (!coordinated->supports_prepared_local_only() && !controlled_composition && !controlled_affine_completion))
             throw std::invalid_argument("Unsupported prepared native MP controller composition configuration");
         validate_coordinated_accuracy_precision(coordinated->configuration, native_limit.precision());
-        initial = coordinated->initial_proposal(native_mp_local_accuracy_baseline(*this, native_limit),
-            native_limit.precision());
+        if (coordinated->configuration.local)
+            initial = coordinated->initial_proposal(native_mp_local_accuracy_baseline(*this, native_limit),
+                native_limit.precision());
     }
     NativeCoordinatedTrials<Raw> trials(coordinated, request.step_size_is_maximum(),
         StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), std::move(initial));

@@ -27,6 +27,106 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
   public:
     using ContextFixture::ContextFixture;
 
+    //! \brief Public MP certificates, fork/reset and rollback on a real continuation.
+    void test_public_mp_controller() {
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType cap(0.03125_x), maximum(0.125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP limit(0.125_x, precision), reach(0.015625_x, precision), endpoint(0.0078125_x, precision);
+            const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
+                precision, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, precision));
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&ordinary),
+                                           static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                for (bool symbolic : {false, true}) {
+                    if (symbolic) solver->set_remainder_policy(SymbolicRemainderPolicy(16u));
+                    else solver->set_remainder_policy(IntervalRemainderPolicy{});
+                    for (bool affine : {false, true}) {
+                        if (affine) solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.03125));
+                        else solver->clear_affine_preconditioning();
+                        TypedCoordinatedAccuracyConfiguration<FloatMP> settings{
+                            {std::vector<FloatMP>{reach}, std::vector<FloatMP>{endpoint}}, 1u, true,
+                            CoordinatedDurationConfiguration{maximum, 2u},
+                            TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 1u, true, std::nullopt, true}};
+                        settings.predict_compatible_affine = affine;
+                        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                            CoordinatedIntegrationControllerMP(settings, FloatMP(0.125_x, other)));
+                        CoordinatedIntegrationControllerMP controller(settings, limit);
+                        const auto first = controller.step(*solver, ValidatedIntegrationRequest(field, chart, suggest(cap)));
+                        const auto check = [&](const auto& result, const auto& report) {
+                            ARIADNE_TESTING_PROVE(report.accepted);
+                            ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                            ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), symbolic);
+                            ARIADNE_TESTING_EXPECT_EQUAL(result.has_affine_continuation(), affine);
+                            ARIADNE_TESTING_EXPECT_EQUAL(report.reaches.size(), result.reach_models().size());
+                            ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
+                            ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets[0u], endpoint);
+                            ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->certified_physical_errors[0u].precision(), precision);
+                            ARIADNE_TESTING_PROVE(report.endpoint->certified_physical_errors[0u] <= endpoint);
+                            for (const auto& branch : report.reaches) {
+                                ARIADNE_TESTING_PROVE(branch.complete);
+                                ARIADNE_TESTING_EXPECT_EQUAL(branch.physical_targets[0u], reach);
+                                ARIADNE_TESTING_PROVE(branch.certified_physical_errors[0u] <= reach);
+                            }
+                            const auto* native = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
+                            ARIADNE_TESTING_REQUIRE(native != nullptr);
+                            ARIADNE_TESTING_PROVE(refines(B(result.final_time(), precision),
+                                (*native)(Vector<B>{B(0u, precision)})[0u]));
+                        };
+                        check(first, controller.last_attempt_summary());
+                        const auto before = controller.propose_maximum_duration(maximum);
+                        auto fork = controller;
+                        const Sweeper<FloatMP> wrong = GradedPolicySweeper<FloatMP>(
+                            other, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, other));
+                        solver->set_function_factory(ValidatedFunctionPatchFactory(
+                            new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(wrong)));
+                        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                            controller.step(*solver, ValidatedIntegrationRequest(field, first, suggest(maximum))));
+                        ARIADNE_TESTING_PROVE(!controller.last_attempt_summary().accepted);
+                        ARIADNE_TESTING_EXPECT_EQUAL(controller.propose_maximum_duration(maximum), before);
+                        ARIADNE_TESTING_PROVE(fork.last_attempt_summary().accepted);
+                        solver->set_function_factory(factory);
+                        const auto second = controller.step(*solver, ValidatedIntegrationRequest(field, first, suggest(maximum)));
+                        check(second, controller.last_attempt_summary());
+                        const auto copied = fork.step(*solver, ValidatedIntegrationRequest(field, first, suggest(maximum)));
+                        check(copied, fork.last_attempt_summary());
+                        ARIADNE_TESTING_EXPECT_EQUAL(second.time_step(), copied.time_step());
+                        ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                        fork.reset_history();
+                        ARIADNE_TESTING_EXPECT_EQUAL(fork.propose_maximum_duration(maximum), maximum);
+                        // Composition-only and duration-only policies are independent.
+                        settings.local.reset();
+                        settings.predict_affine_scalar = false;
+                        CoordinatedIntegrationControllerMP composition(settings, limit);
+                        const auto composed = composition.step(*solver, ValidatedIntegrationRequest(field, chart, suggest(cap)));
+                        check(composed, composition.last_attempt_summary());
+                        settings.targets = {};
+                        settings.predict_thresholds = false;
+                        settings.retry_limit = 0u;
+                        settings.predict_compatible_affine = false;
+                        CoordinatedIntegrationControllerMP duration(settings, limit);
+                        const auto uncontrolled = duration.step(*solver, ValidatedIntegrationRequest(field, chart, suggest(cap)));
+                        ARIADNE_TESTING_PROVE(duration.last_attempt_summary().accepted);
+                        ARIADNE_TESTING_PROVE(duration.last_attempt_summary().reaches.empty());
+                        ARIADNE_TESTING_PROVE(!duration.last_attempt_summary().endpoint);
+                        ARIADNE_TESTING_EXPECT_EQUAL(uncontrolled.time_step(), cap);
+                    }
+                }
+            }
+        }
+    }
+
     //! \brief Force one temporal retry with a known native scalar radius.
     void test_interval_duration_controller() {
         const ExactBoxType domain{
@@ -980,6 +1080,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_composition_accuracy_controller);

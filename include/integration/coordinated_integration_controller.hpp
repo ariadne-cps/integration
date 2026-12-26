@@ -24,6 +24,7 @@ namespace Ariadne {
 class IntegratorBase;
 namespace IntegrationDetail {
 class CoordinatedAccuracyController;
+class NativeMPCoordinatedAccuracyController;
 }
 
 //! \brief Compatibility name for the common reconditioned numerical result.
@@ -34,9 +35,10 @@ using ReconditionedAccuracyStep = ReconditionedIntegrationStep;
 //! approximation. An incomplete branch has no certified_physical_errors;
 //! it does not certify the full target vector. A complete branch does not
 //! imply acceptance of the entire integration step.
-struct CoordinatedBranchCertificate {
-    std::vector<FloatDP> physical_targets;
-    std::vector<FloatDP> certified_physical_errors;
+template<class Raw>
+struct TypedCoordinatedBranchCertificate {
+    std::vector<Raw> physical_targets;
+    std::vector<Raw> certified_physical_errors;
     bool complete;
 };
 
@@ -45,17 +47,22 @@ struct CoordinatedBranchCertificate {
 //! branches have no certificate record, not a certificate of zero error.
 //! Input approximation radii are separate physical quantities, not budget
 //! charges or bounds on the total trajectory error.
-struct CoordinatedAccuracyAttemptSummary {
+template<class Raw>
+struct TypedCoordinatedAccuracyAttemptSummary {
     std::optional<StepSizeType> requested_duration;           //!< Original requested duration or maximum.
     std::optional<StepSizeType> dispatched_duration;          //!< Initial numerical cap, before retries.
     std::optional<StepSizeType> local_duration;               //!< Last completed local numerical duration.
     bool accepted;                                            //!< Complete step and history successfully published.
     std::size_t rejected_attempt_count;                       //!< Archived retry candidates, excluding terminal failure.
-    std::vector<CoordinatedBranchCertificate> reaches;        //!< Controlled slabs in numerical order.
-    std::optional<CoordinatedBranchCertificate> endpoint;     //!< Independent controlled endpoint.
-    std::vector<FloatDP> reach_input_approximation_errors;    //!< Completed high-order reach radii.
-    std::vector<FloatDP> endpoint_input_approximation_errors; //!< Completed high-order endpoint radii.
+    std::vector<TypedCoordinatedBranchCertificate<Raw>> reaches;        //!< Controlled slabs in numerical order.
+    std::optional<TypedCoordinatedBranchCertificate<Raw>> endpoint;     //!< Independent controlled endpoint.
+    std::vector<Raw> reach_input_approximation_errors;    //!< Completed high-order reach radii.
+    std::vector<Raw> endpoint_input_approximation_errors; //!< Completed high-order endpoint radii.
 };
+
+using CoordinatedBranchCertificate = TypedCoordinatedBranchCertificate<FloatDP>;
+using CoordinatedAccuracyAttemptSummary = TypedCoordinatedAccuracyAttemptSummary<FloatDP>;
+using CoordinatedAccuracyAttemptSummaryMP = TypedCoordinatedAccuracyAttemptSummary<FloatMP>;
 
 /** @brief Coordinate validated accuracy for a single uninterrupted continuation.
  *  @details Owns accepted numerical proposal history, not the physical state,
@@ -150,6 +157,31 @@ class CoordinatedIntegrationController {
         const AdaptiveReconditioningPolicy& reconditioning,
         const std::vector<bool>& protected_axes = {},
         const std::vector<ReconditioningAuxiliaryMap>& auxiliary = {});
+};
+
+//! \brief Provisional explicit native MP controller for the qualified equation producers.
+//! \details Same continuation/history semantics as the existing DP controller.
+//! The positive native baseline tolerance fixes the MP bit count for this
+//! continuation. All targets and returned numerical certificates retain that
+//! precision. The final unified precision API and bindings are P7 work.
+//! Native reconditioning, directional and other unsupported policies are not
+//! silently converted to DP; use only the qualified native equation paths.
+class CoordinatedIntegrationControllerMP {
+    std::unique_ptr<IntegrationDetail::NativeMPCoordinatedAccuracyController> _implementation;
+  public:
+    //! \brief Construct an independent native continuation at the selected precision.
+    CoordinatedIntegrationControllerMP(TypedCoordinatedAccuracyConfiguration<FloatMP> configuration,
+                                       FloatMP native_limit);
+    CoordinatedIntegrationControllerMP(const CoordinatedIntegrationControllerMP& other);
+    CoordinatedIntegrationControllerMP& operator=(const CoordinatedIntegrationControllerMP& other);
+    ~CoordinatedIntegrationControllerMP();
+
+    const TypedCoordinatedAccuracyConfiguration<FloatMP>& configuration() const;
+    const FloatMP& native_limit() const;
+    CoordinatedAccuracyAttemptSummaryMP last_attempt_summary() const;
+    StepSizeType propose_maximum_duration(const StepSizeType& remaining) const;
+    void reset_history();
+    ValidatedIntegrationStep step(const IntegratorBase& integrator, const ValidatedIntegrationRequest& request);
 };
 
 } // namespace Ariadne

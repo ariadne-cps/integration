@@ -1253,13 +1253,6 @@ void certify_local_accuracy(const FloatDP& limit,
     IntegrationDetail::certify_native_local_accuracy(limit, evidence);
 }
 
-//! \brief Establish headroom from complete native accepted certificates.
-bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
-                           const FloatDP& limit) {
-    return IntegrationDetail::native_local_recovery_margin(attempt.local, attempt.record,
-        attempt.affine_record, !attempt.rejected_steps.empty(), limit);
-}
-
 //! \brief Strictly tighten a proposal with downward-rounded arithmetic.
 //! \details The native tolerance must stay positive; a sweep parameter
 //! may reach exact zero. No retry is requested if neither can change.
@@ -1313,6 +1306,153 @@ bool IntegrationDetail::CoordinatedAccuracyCandidate::retry_accuracy(
             reject_step(duration, next_cap, reason, retry);
         });
 }
+
+namespace {
+
+//! \brief Reject incompatible frame history before using native proposals.
+template<class Raw, class Proposal>
+void prepare_coordinated_history(const TypedCoordinatedAccuracyConfiguration<Raw>& configuration,
+    IntegrationDetail::TypedCoordinatedAccuracyHistory<Raw, Proposal>& candidate_history,
+    IntegrationDetail::TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt,
+    const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
+    std::optional<AffinePreconditioningStrategy> strategy, const AffineContinuation* frame) {
+    const bool affine = strategy.has_value();
+    if (affine) {
+        // Only a carried compatible frame can be the continuation of the
+        // previous native chart. A freshly factored request starts clean.
+        // Do not mix nullable-object guards with Ariadne numeric comparisons
+        // in one logical expression: overloaded logical operators need not
+        // short-circuit. Establish existence before inspecting a frame.
+        const bool compatible = [&]() -> bool {
+            // Elapsed clocks restart at zero. Until history carries a
+            // correlated clock identity, do not transfer affine proposals.
+            if (request.has_external_conditioning() ||
+                (!configuration.predict_compatible_affine && !configuration.predict_affine_scalar) || frame == nullptr ||
+                !candidate_history.affine_frame.has_value() ||
+                !candidate_history.affine_final_time.has_value()) {
+                return false;
+            }
+            if (*candidate_history.affine_final_time != request.initial_time()) {
+                return false;
+            }
+            if (!strategy || frame->strategy != *strategy) {
+                return false;
+            }
+            if (frame->state.uses_native_mp() != std::is_same_v<Raw, FloatMP>) return false;
+            const auto* symbolic = frame->state.native_symbolic_mapping<Raw>();
+            if (policy != nullptr) {
+                if (symbolic == nullptr)
+                    return false;
+                if (symbolic->physical_policy.max_generators != policy->max_generators)
+                    return false;
+            } else if (symbolic != nullptr) {
+                return false;
+            }
+            return candidate_history.affine_frame->compatible(IntegrationDetail::TypedAffinePredictionFrame<Raw>::from(frame->strategy, frame->state));
+        }();
+        if (compatible) {
+            attempt.reused_affine_scalar = configuration.predict_affine_scalar &&
+                                            candidate_history.local.has_value() && candidate_history.local->step_maximum_error.has_value();
+            attempt.reused_affine_prediction = configuration.predict_compatible_affine &&
+                                                (!candidate_history.suggestions.reach.empty() || !candidate_history.suggestions.endpoint.empty() ||
+                                                 (candidate_history.local.has_value() && !candidate_history.scalar_only));
+        } else {
+            candidate_history.clear_native_predictions();
+        }
+    } else if (candidate_history.affine_frame) {
+        candidate_history.clear_native_predictions();
+    }
+}
+
+//! \brief Compute the replacement snapshot without publishing it.
+template<class Raw, class Proposal>
+auto accepted_coordinated_history(const TypedCoordinatedAccuracyConfiguration<Raw>& configuration,
+    const IntegrationDetail::TypedCoordinatedAccuracyHistory<Raw, Proposal>& candidate_history,
+    const IntegrationDetail::TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt,
+    const ValidatedIntegrationRequest& request, const ValidatedIntegrationStep& result,
+    const SymbolicRemainderPolicy* policy, bool affine, const StepSizeType& dispatched,
+    bool& publish_affine, bool& publish_scalar) {
+    const auto accepted = result.time_step();
+    auto next = candidate_history;
+    if (affine) {
+        next.clear_native_predictions();
+        const auto* frame = result.affine_continuation();
+        if (!request.has_external_conditioning() &&
+            (configuration.predict_compatible_affine || configuration.predict_affine_scalar) &&
+            attempt.affine_input_frame && frame != nullptr) {
+            auto outgoing = IntegrationDetail::TypedAffinePredictionFrame<Raw>::from(frame->strategy, frame->state);
+            const auto& input = *attempt.affine_input_frame;
+            publish_affine = configuration.predict_compatible_affine && input.compatible(outgoing);
+            publish_scalar = configuration.predict_affine_scalar && input.same_context(outgoing) &&
+                             attempt.local.has_value() && attempt.local->proposal.step_maximum_error.has_value();
+            if (publish_affine || publish_scalar) {
+                next.affine_final_time = result.final_time();
+                next.affine_frame.emplace(std::move(outgoing));
+            }
+            if (publish_affine) {
+                if (configuration.predict_thresholds && input.graded_trials && input.carried_threshold &&
+                    attempt.affine_record) {
+                    next.suggestions = predict_coordinated_thresholds(*attempt.affine_record, *input.carried_threshold);
+                }
+            }
+        }
+    } else if (configuration.predict_thresholds) {
+        const auto properties = [&]() {
+            if (policy != nullptr) {
+                const auto* flow = result.native_symbolic_continuation<Raw>();
+                if (!flow) throw std::logic_error("Missing accepted native symbolic continuation");
+                return flow->evolve_model().properties();
+            }
+            using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+            const auto* patch = dynamic_cast<const Model*>(result.evolve_model().raw_pointer());
+            if (!patch) throw std::logic_error("Missing accepted native Taylor map");
+            return patch->properties();
+        }();
+        const auto carried_threshold = properties.absolute_sweep_threshold();
+        if (properties.supports_graded_threshold_trials() && carried_threshold) {
+            next.suggestions = predict_coordinated_thresholds(attempt.record, *carried_threshold);
+        } else {
+            next.suggestions = IntegrationDetail::TypedCoordinatedThresholdSuggestions<Raw>{};
+        }
+    }
+    if ((!affine || publish_affine) && configuration.local && configuration.local->predict && attempt.local) {
+        next.local = attempt.local->proposal;
+        next.local_recovery_margin = configuration.local->recover &&
+                                     IntegrationDetail::native_local_recovery_margin(attempt.local, attempt.record,
+                                         attempt.affine_record, !attempt.rejected_steps.empty(), configuration.local->maximum_error);
+    } else if (publish_scalar) {
+        // Retain only the uniform tolerance. Recompute sweep settings
+        // from the next solver baseline and divisor; do not infer a
+        // recovery margin from the previous orientation.
+        next.local.emplace();
+        next.local->step_maximum_error = attempt.local->proposal.step_maximum_error;
+        next.scalar_only = true;
+    }
+    if (request.step_size_is_maximum() && next.duration) {
+        next.duration->accept(dispatched, accepted);
+    }
+    return next;
+}
+
+//! \brief Publish only after all fallible completion and prediction operations.
+template<class Raw, class Proposal>
+void publish_coordinated_history(
+    std::shared_ptr<const IntegrationDetail::TypedCoordinatedAccuracyHistory<Raw, Proposal>>& history,
+    IntegrationDetail::TypedCoordinatedAccuracyAttemptReport<Raw, Proposal>& attempt,
+    IntegrationDetail::TypedCoordinatedAccuracyHistory<Raw, Proposal> next,
+    bool publish_affine, bool publish_scalar) {
+    // Allocate the replacement snapshot before changing the current one.
+    // A failure in assembly, prediction or duration acceptance publishes
+    // neither proposals nor an accepted report.
+    const bool published_affine_prediction = publish_affine &&
+                                             (!next.suggestions.reach.empty() || !next.suggestions.endpoint.empty() || next.local.has_value());
+    history = std::make_shared<const IntegrationDetail::TypedCoordinatedAccuracyHistory<Raw, Proposal>>(std::move(next));
+    attempt.published_affine_prediction = published_affine_prediction;
+    attempt.published_affine_scalar = publish_scalar;
+    attempt.accepted = true;
+}
+
+} // namespace
 
 ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
     const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
@@ -1383,51 +1523,8 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         _attempt.accepted = true;
         return result;
     }
-    if (affine) {
-        // Only a carried compatible frame can be the continuation of the
-        // previous native chart. A freshly factored request starts clean.
-        const auto* frame = request._affine_continuation.get();
-        // Do not mix nullable-object guards with Ariadne numeric comparisons
-        // in one logical expression: overloaded logical operators need not
-        // short-circuit. Establish existence before inspecting a frame.
-        const bool compatible = [&]() -> bool {
-            // Elapsed clocks restart at zero. Until history carries a
-            // correlated clock identity, do not transfer affine proposals.
-            if (request.has_external_conditioning() ||
-                (!_configuration.predict_compatible_affine && !_configuration.predict_affine_scalar) || frame == nullptr ||
-                !candidate_history.affine_frame.has_value() ||
-                !candidate_history.affine_final_time.has_value()) {
-                return false;
-            }
-            if (*candidate_history.affine_final_time != request.initial_time()) {
-                return false;
-            }
-            if (frame->strategy != integrator.affine_preconditioning().value()) {
-                return false;
-            }
-            const auto* symbolic = frame->state.symbolic_mapping();
-            if (policy != nullptr) {
-                if (symbolic == nullptr)
-                    return false;
-                if (symbolic->physical_policy.max_generators != policy->max_generators)
-                    return false;
-            } else if (symbolic != nullptr) {
-                return false;
-            }
-            return candidate_history.affine_frame->compatible(AffinePredictionFrame::from(frame->strategy, frame->state));
-        }();
-        if (compatible) {
-            _attempt.reused_affine_scalar = _configuration.predict_affine_scalar &&
-                                            candidate_history.local.has_value() && candidate_history.local->step_maximum_error.has_value();
-            _attempt.reused_affine_prediction = _configuration.predict_compatible_affine &&
-                                                (!candidate_history.suggestions.reach.empty() || !candidate_history.suggestions.endpoint.empty() ||
-                                                 (candidate_history.local.has_value() && !candidate_history.scalar_only));
-        } else {
-            candidate_history.clear_native_predictions();
-        }
-    } else if (candidate_history.affine_frame) {
-        candidate_history.clear_native_predictions();
-    }
+    prepare_coordinated_history(_configuration, candidate_history, _attempt, request,
+        policy, integrator.affine_preconditioning(), request._affine_continuation.get());
     CoordinatedAccuracyCandidate candidate{_configuration, candidate_history, _attempt};
     // The prepared path consumes the same dispatched cap in all coordinate
     // representations, including its separate conditioned result request.
@@ -1447,57 +1544,9 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         (!request.step_size_is_maximum() && accepted != dispatched)) {
         throw std::logic_error("Invalid duration of coordinated accuracy result");
     }
-    auto next = candidate_history;
-    bool publish_affine = false;
-    bool publish_scalar = false;
-    if (affine) {
-        next.clear_native_predictions();
-        const auto* frame = result.affine_continuation();
-        if (!request.has_external_conditioning() &&
-            (_configuration.predict_compatible_affine || _configuration.predict_affine_scalar) &&
-            _attempt.affine_input_frame && frame != nullptr) {
-            auto outgoing = AffinePredictionFrame::from(frame->strategy, frame->state);
-            const auto& input = *_attempt.affine_input_frame;
-            publish_affine = _configuration.predict_compatible_affine && input.compatible(outgoing);
-            publish_scalar = _configuration.predict_affine_scalar && input.same_context(outgoing) &&
-                             _attempt.local.has_value() && _attempt.local->proposal.step_maximum_error.has_value();
-            if (publish_affine || publish_scalar) {
-                next.affine_final_time = result.final_time();
-                next.affine_frame.emplace(std::move(outgoing));
-            }
-            if (publish_affine) {
-                if (_configuration.predict_thresholds && input.graded_trials && input.carried_threshold &&
-                    _attempt.affine_record) {
-                    next.suggestions = predict_coordinated_thresholds(*_attempt.affine_record, *input.carried_threshold);
-                }
-            }
-        }
-    } else if (_configuration.predict_thresholds) {
-        const auto properties = policy != nullptr
-                                  ? result.symbolic_continuation()->evolve_model().properties()
-                                  : taylor_patch(result.evolve_model()).properties();
-        const auto carried_threshold = properties.absolute_sweep_threshold();
-        if (properties.supports_graded_threshold_trials() && carried_threshold) {
-            next.suggestions = predict_coordinated_thresholds(_attempt.record, *carried_threshold);
-        } else {
-            next.suggestions = CoordinatedThresholdSuggestions{};
-        }
-    }
-    if ((!affine || publish_affine) && _configuration.local && _configuration.local->predict && _attempt.local) {
-        next.local = _attempt.local->proposal;
-        next.local_recovery_margin = _configuration.local->recover &&
-                                     local_recovery_margin(_attempt, _configuration.local->maximum_error);
-    } else if (publish_scalar) {
-        // Retain only the uniform tolerance. Recompute sweep settings
-        // from the next solver baseline and divisor; do not infer a
-        // recovery margin from the previous orientation.
-        next.local.emplace();
-        next.local->step_maximum_error = _attempt.local->proposal.step_maximum_error;
-        next.scalar_only = true;
-    }
-    if (request.step_size_is_maximum() && next.duration) {
-        next.duration->accept(dispatched, accepted);
-    }
+    bool publish_affine = false, publish_scalar = false;
+    auto next = accepted_coordinated_history(_configuration, candidate_history, _attempt,
+        request, result, policy, affine, dispatched, publish_affine, publish_scalar);
     // Directional evidence is derived once from the accepted physical
     // step, irrespective of its native solver or accuracy retry path.
     // It does not participate in the composition budgets or predictions.
@@ -1509,15 +1558,68 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
             integrator._attach_directional_continuation(request, result);
         }
     }
-    // Allocate the replacement snapshot before changing the current one.
-    // A failure in assembly, prediction or duration acceptance publishes
-    // neither proposals nor an accepted report.
-    const bool published_affine_prediction = publish_affine &&
-                                             (!next.suggestions.reach.empty() || !next.suggestions.endpoint.empty() || next.local.has_value());
-    _history = std::make_shared<const CoordinatedAccuracyHistory>(std::move(next));
-    _attempt.published_affine_prediction = published_affine_prediction;
-    _attempt.published_affine_scalar = publish_scalar;
-    _attempt.accepted = true;
+    publish_coordinated_history(_history, _attempt, std::move(next), publish_affine, publish_scalar);
+    return result;
+}
+
+//! \brief Native precision owner: dispatch one capped equation and publish the same history policy.
+ValidatedIntegrationStep IntegrationDetail::NativeMPCoordinatedAccuracyController::step(
+    const IntegratorBase& integrator, const ValidatedIntegrationRequest& request) {
+    _attempt = Attempt{};
+    _attempt.requested_duration = request.time_step();
+    const auto dispatched = request.step_size_is_maximum()
+        ? propose_maximum_duration(request.time_step()) : request.time_step();
+    _attempt.dispatched_duration = dispatched;
+    auto capped = request;
+    capped._time_step = dispatched;
+    capped.validate();
+    const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
+    const auto strategy = integrator.affine_preconditioning();
+    auto candidate_history = *_history;
+    const bool controlled = _configuration.local.has_value() || has_composition_targets();
+    if (controlled) {
+        prepare_coordinated_history(_configuration, candidate_history, _attempt, request,
+            policy, strategy, request._affine_continuation.get());
+    } else {
+        candidate_history.clear_native_predictions();
+    }
+    TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{_configuration, candidate_history, _attempt};
+    auto result = integrator._dispatch_step(capped, nullptr, &_native_limit, controlled ? &candidate : nullptr);
+    const auto accepted = result.time_step();
+    if (!(accepted > StepSizeType(0u)) || accepted > dispatched ||
+        (!request.step_size_is_maximum() && accepted != dispatched))
+        throw std::logic_error("Invalid duration of native MP coordinated result");
+    if (!controlled) _attempt.local_duration = accepted;
+
+    // A selected target must have a complete certificate on every branch.
+    const auto verify = [&](const auto& record) {
+        if (_configuration.targets.reach) {
+            if (record.reaches.size() != result.reach_models().size())
+                throw std::logic_error("Missing native MP reach certificates");
+            for (const auto& branch : record.reaches)
+                if (!composition_certificate(branch).complete())
+                    throw std::logic_error("Incomplete native MP reach certificate");
+        } else if (!record.reaches.empty()) {
+            throw std::logic_error("Unexpected native MP reach certificate");
+        }
+        if (_configuration.targets.endpoint) {
+            if (!record.endpoint || !composition_certificate(*record.endpoint).complete())
+                throw std::logic_error("Missing native MP endpoint certificate");
+        } else if (record.endpoint) {
+            throw std::logic_error("Unexpected native MP endpoint certificate");
+        }
+    };
+    if (strategy && has_composition_targets()) {
+        if (!_attempt.affine_record)
+            throw std::logic_error("Missing native MP physical certificate");
+        verify(*_attempt.affine_record);
+    } else {
+        verify(_attempt.record);
+    }
+    bool publish_affine = false, publish_scalar = false;
+    auto next = accepted_coordinated_history(_configuration, candidate_history, _attempt, request,
+        result, policy, strategy.has_value(), dispatched, publish_affine, publish_scalar);
+    publish_coordinated_history(_history, _attempt, std::move(next), publish_affine, publish_scalar);
     return result;
 }
 
