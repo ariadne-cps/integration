@@ -1981,6 +1981,71 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             "Affine prediction requires a native Taylor frame");
     }
 
+    //! \brief Predict native thresholds from independent accepted scalar certificates.
+    void test_native_mp_coordinated_threshold_prediction() {
+        using namespace IntegrationDetail;
+        using E = FloatError<FloatMP::PrecisionType>;
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), cap(1u, precision);
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const FloatMP tiny(exact_tiny, precision);
+            const FloatMP twice = add(up, tiny, tiny);
+            const FloatMP four = add(up, twice, twice);
+            const auto evidence = [&](const FloatMP& allowance, const FloatMP& error,
+                                      const std::vector<FloatMP>& thresholds) {
+                TypedCompositionAccuracyRecord<FloatMP> entry;
+                entry.allocation.total_targets = {allowance};
+                entry.allocation.local_errors = {zero};
+                entry.allocation.horner_targets = {allowance};
+                entry.certified_scalar_errors = {error};
+                entry.accepted = true;
+                entry.composition.thresholds = {thresholds};
+                entry.composition.attempts = {std::vector<E>(thresholds.size(), E(error))};
+                return entry;
+            };
+            ARIADNE_TESTING_PROVE(tiny > zero);
+            const auto exact = evidence(four, zero, {tiny});
+            const auto constrained = evidence(tiny, tiny, {twice, zero});
+            const auto baseline = evidence(four, zero, {cap});
+            TypedCoordinatedAccuracyStepRecord<FloatMP> step;
+            step.reaches = {baseline, exact, constrained};
+            step.endpoint = exact;
+            const auto next = predict_coordinated_thresholds(step, cap);
+            ARIADNE_TESTING_EXPECT_EQUAL(next.reach[0u], tiny);
+            ARIADNE_TESTING_EXPECT_EQUAL(next.endpoint[0u], twice);
+            ARIADNE_TESTING_EXPECT_EQUAL(next.endpoint[0u].precision(), precision);
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            auto invalid = exact;
+            invalid.composition.thresholds = {{FloatMP(0u, other)}};
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(invalid, cap));
+            invalid = exact;
+            invalid.certified_scalar_errors = {FloatMP(0u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(invalid, cap));
+            invalid = exact;
+            invalid.accepted = false;
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, predict_composition_thresholds(invalid, cap));
+            const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                {std::vector<FloatMP>{tiny}, std::vector<FloatMP>{zero}},
+                2u, true, std::nullopt,
+                TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{tiny, 2u, true, 1024u, true}};
+            validate_coordinated_accuracy_precision(configuration, precision);
+            auto bad = configuration;
+            bad.targets.endpoint = std::vector<FloatMP>{FloatMP(0u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                validate_coordinated_accuracy_precision(bad, precision));
+            bad = configuration;
+            bad.local->maximum_error = zero;
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                validate_coordinated_accuracy_precision(bad, precision));
+            bad = configuration;
+            bad.local = TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{FloatMP(1u, other)};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                validate_coordinated_accuracy_precision(bad, precision));
+        }
+    }
+
     void test_coordinated_threshold_prediction() {
         using namespace IntegrationDetail;
         using E = FloatError<FloatDP::PrecisionType>;
@@ -4435,6 +4500,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_endpoint_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_controller_configuration_contract);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocated_composition_contract_violations);

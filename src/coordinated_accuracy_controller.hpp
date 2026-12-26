@@ -32,6 +32,54 @@ using ::Ariadne::CoordinatedDurationConfiguration;
 using ::Ariadne::CoordinatedLocalAccuracyConfiguration;
 using ::Ariadne::ReconditionedAccuracyStep;
 
+//! \brief Shared configuration policy, independent of arithmetic and producer.
+//! \details Validate structural options as before. Branch dimensions remain
+//! request-dependent and are checked at allocation, not at construction.
+template<class Raw>
+void validate_coordinated_accuracy_configuration(
+    const TypedCoordinatedAccuracyConfiguration<Raw>& configuration) {
+    const auto& targets = configuration.targets;
+    if (configuration.retry_limit > 16u ||
+        (configuration.retry_limit != 0u && !targets.reach && !targets.endpoint && !configuration.local)) {
+        throw std::invalid_argument("Coordinated accuracy retries require a target and a limit of 0..16");
+    }
+    if (configuration.predict_thresholds && !targets.reach && !targets.endpoint) {
+        throw std::invalid_argument("Coordinated prediction requires an accuracy target");
+    }
+    if (configuration.local) {
+        const auto& local = *configuration.local;
+        if (!is_finite(local.maximum_error) || !(local.maximum_error > Raw(0u, local.maximum_error.precision())) ||
+            local.retry_limit > 16u || (local.recover && !local.predict) ||
+            (local.initial_sweep_divisor && *local.initial_sweep_divisor == 0u)) {
+            throw std::invalid_argument("Invalid coordinated local accuracy configuration");
+        }
+    }
+    if (configuration.predict_affine_scalar &&
+        (!configuration.local || !configuration.local->predict)) {
+        throw std::invalid_argument("Affine scalar prediction requires local accuracy prediction");
+    }
+}
+
+//! \brief Check all numerical allowances against the actual selected precision.
+//! \details This check precedes native proposal or certificate arithmetic.
+//! Zero composition targets are valid; local solver tolerance is positive.
+template<class Raw>
+void validate_coordinated_accuracy_precision(
+    const TypedCoordinatedAccuracyConfiguration<Raw>& configuration,
+    typename Raw::PrecisionType precision) {
+    validate_coordinated_accuracy_configuration(configuration);
+    for (const auto* branch : {&configuration.targets.reach, &configuration.targets.endpoint}) {
+        if (!*branch) continue;
+        validate_composition_accuracy_targets((*branch)->size(), **branch);
+        for (const auto& target : **branch) {
+            if (target.precision() != precision)
+                throw std::invalid_argument("Coordinated target and selected precision differ");
+        }
+    }
+    if (configuration.local && configuration.local->maximum_error.precision() != precision)
+        throw std::invalid_argument("Coordinated local allowance and selected precision differ");
+}
+
 //! \brief Local trial settings and independently inspected patch radii.
 struct CoordinatedLocalAccuracyEvidence {
     LocalAccuracyProposal proposal;
@@ -376,26 +424,7 @@ class CoordinatedAccuracyController {
     //! \brief Configure one independent controller, initially without history.
     explicit CoordinatedAccuracyController(CoordinatedAccuracyConfiguration configuration)
         : _configuration(std::move(configuration)) {
-        const auto& targets = _configuration.targets;
-        if (_configuration.retry_limit > 16u ||
-            (_configuration.retry_limit != 0u && !targets.reach && !targets.endpoint && !_configuration.local)) {
-            throw std::invalid_argument("Coordinated accuracy retries require a target and a limit of 0..16");
-        }
-        if (_configuration.predict_thresholds && !targets.reach && !targets.endpoint) {
-            throw std::invalid_argument("Coordinated prediction requires an accuracy target");
-        }
-        if (_configuration.local) {
-            const auto& local = *_configuration.local;
-            if (!is_finite(local.maximum_error) || !(local.maximum_error > FloatDP(0u, dp)) ||
-                local.retry_limit > 16u || (local.recover && !local.predict) ||
-                (local.initial_sweep_divisor && *local.initial_sweep_divisor == 0u)) {
-                throw std::invalid_argument("Invalid coordinated local accuracy configuration");
-            }
-        }
-        if (_configuration.predict_affine_scalar &&
-            (!_configuration.local || !_configuration.local->predict)) {
-            throw std::invalid_argument("Affine scalar prediction requires local accuracy prediction");
-        }
+        validate_coordinated_accuracy_configuration(_configuration);
         reset_history();
     }
 

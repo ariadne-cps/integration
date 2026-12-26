@@ -62,10 +62,13 @@ class CompositionAccuracyExceeded : public std::runtime_error {
 //! constraint for that branch, not its validated enclosure. Every controlled
 //! reach slab receives the same reach target vector, but allocates its own
 //! certified local radii. Neither branch spends the other's allowance.
-struct CoordinatedAccuracyTargets {
-    std::optional<std::vector<FloatDP>> reach;    //!< Physical row targets for each reach slab.
-    std::optional<std::vector<FloatDP>> endpoint; //!< Independent physical endpoint row targets.
+template<class Raw>
+struct TypedCoordinatedAccuracyTargets {
+    std::optional<std::vector<Raw>> reach;    //!< Physical row targets for each reach slab.
+    std::optional<std::vector<Raw>> endpoint; //!< Independent physical endpoint row targets.
 };
+
+using CoordinatedAccuracyTargets = TypedCoordinatedAccuracyTargets<FloatDP>;
 
 //! \brief Independent native local error allowance and bounded retuning.
 //! \details The maximum error is a uniform bound on each actual native
@@ -73,8 +76,9 @@ struct CoordinatedAccuracyTargets {
 //! The positive tolerance proposal may reserve part of a controlled
 //! branch's total budget for composition. Zero branch targets remain
 //! valid constraints but are not passed as zero native tolerances.
-struct CoordinatedLocalAccuracyConfiguration {
-    FloatDP maximum_error;
+template<class Raw>
+struct TypedCoordinatedLocalAccuracyConfiguration {
+    Raw maximum_error;
     unsigned retry_limit = 2u;
     bool predict = true;
     //! \brief Absent divisor retains the native initial sweep parameter (subject to accepted history).
@@ -82,6 +86,8 @@ struct CoordinatedLocalAccuracyConfiguration {
     //! \brief Permit bounded relaxation after an accepted step with adequate margin.
     bool recover = false;
 };
+
+using CoordinatedLocalAccuracyConfiguration = TypedCoordinatedLocalAccuracyConfiguration<FloatDP>;
 
 //! \brief Optional duration proposal configuration for one continuation.
 //! \details The hard cap and growth interval have the same meaning as
@@ -100,12 +106,13 @@ struct CoordinatedDurationConfiguration {
 //! the independent native local allowance still applies if configured.
 //! An absent duration configuration preserves the original dispatched
 //! maximum. No configuration is an error certificate.
-struct CoordinatedAccuracyConfiguration {
-    CoordinatedAccuracyTargets targets;
+template<class Raw>
+struct TypedCoordinatedAccuracyConfiguration {
+    TypedCoordinatedAccuracyTargets<Raw> targets;
     unsigned retry_limit = 0u;
     bool predict_thresholds = false;
     std::optional<CoordinatedDurationConfiguration> duration;
-    std::optional<CoordinatedLocalAccuracyConfiguration> local = std::nullopt;
+    std::optional<TypedCoordinatedLocalAccuracyConfiguration<Raw>> local = std::nullopt;
     //! \brief Opt in to native prediction on exactly compatible affine frames.
     bool predict_compatible_affine = false;
     //! \brief Reuse only a uniform solver tolerance across affine orientations.
@@ -113,6 +120,8 @@ struct CoordinatedAccuracyConfiguration {
     //! this basis. Every candidate must pass the same independent certificates.
     bool predict_affine_scalar = false;
 };
+
+using CoordinatedAccuracyConfiguration = TypedCoordinatedAccuracyConfiguration<FloatDP>;
 
 } // namespace Ariadne
 
