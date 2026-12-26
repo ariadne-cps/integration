@@ -29,6 +29,7 @@
 #define ARIADNE_STATE_JACOBIAN_BOUND_HPP
 
 #include <optional>
+#include <stdexcept>
 
 #include "algebra/matrix.hpp"
 #include "function/function.hpp"
@@ -46,7 +47,8 @@ inline IntervalDomainType outward_time_domain(const Dyadic& start, const Dyadic&
 }
 
 //! \brief Check that both bounds are finite and ordered.
-inline bool finite_interval(const BoundsScalar& value) {
+template<class Raw>
+inline bool finite_interval(const Bounds<Raw>& value) {
     return is_finite(value.lower_raw()) && is_finite(value.upper_raw()) &&
            value.lower_raw() <= value.upper_raw();
 }
@@ -55,18 +57,26 @@ inline bool finite_interval(const BoundsScalar& value) {
 //! \details The linear part is point-valued (zero for classical Picard). Time and fixed parameter
 //! columns are deliberately excluded; their values are held constant in
 //! the mean-value argument in the state variables.
-inline std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
-                                                 const BoxDomainType& arguments,
-                                                 const Matrix<BoundsScalar>& linear) {
-    const auto jac = f.jacobian(cast_singleton(arguments));
-    FloatDP largest_row(0u, dp);
+template<class Raw>
+inline std::optional<Raw> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
+    const Vector<Bounds<Raw>>& arguments, const Matrix<Bounds<Raw>>& linear,
+    typename Raw::PrecisionType precision) {
+    if (linear.row_size() != f.result_size() || linear.column_size() != f.result_size() ||
+        arguments.size() != f.argument_size() || arguments.size() < linear.column_size())
+        throw std::invalid_argument("Invalid residual Jacobian dimensions");
+    for (SizeType i = 0u; i != arguments.size(); ++i)
+        if (arguments[i].precision() != precision || !finite_interval(arguments[i]))
+            return std::nullopt;
+    const auto jac = f.jacobian(arguments);
+    Raw largest_row(0u, precision);
     for (SizeType i = 0u; i != linear.row_size(); ++i) {
-        BoundsScalar row_sum(0u, dp);
+        Bounds<Raw> row_sum(0u, precision);
         for (SizeType j = 0u; j != linear.column_size(); ++j) {
-            if (!finite_interval(jac[i][j])) {
+            if (jac[i][j].precision() != precision || linear[i][j].precision() != precision ||
+                !finite_interval(jac[i][j]) || !finite_interval(linear[i][j])) {
                 return std::nullopt;
             }
-            const BoundsScalar delta = jac[i][j] - linear[i][j];
+            const Bounds<Raw> delta = jac[i][j] - linear[i][j];
             if (!finite_interval(delta)) {
                 return std::nullopt;
             }
@@ -80,6 +90,12 @@ inline std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivaria
         }
     }
     return largest_row;
+}
+
+//! \brief Historical DP domain adapter; the numerical Jacobian is shared.
+inline std::optional<FloatDP> residual_lipschitz(const ValidatedVectorMultivariateFunction& f,
+    const BoxDomainType& arguments, const Matrix<BoundsScalar>& linear) {
+    return residual_lipschitz<FloatDP>(f, cast_singleton(arguments), linear, dp);
 }
 
 } // namespace IntegrationDetail

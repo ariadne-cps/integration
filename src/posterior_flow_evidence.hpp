@@ -40,18 +40,21 @@ namespace Ariadne::IntegrationDetail {
 //! been attached. Native arguments are [state, fixed parameters, elapsed
 //! time] for the point/residual, and [state, fixed parameters] for the
 //! initial defect. These are not certified flow maps.
-struct PosteriorFlowEvidence {
+template<class Raw>
+struct TypedPosteriorFlowEvidence {
     StepSizeType duration;
     StepSizeType initial_time;
     ExactBoxType parameters;
     bool timed;
-    FloatDP limit;
-    FloatDP trial_radius;
+    Raw limit;
+    Raw trial_radius;
     ValidatedVectorMultivariateFunction field;
-    ValidatedVectorMultivariateTaylorFunctionModelDP point;
-    ValidatedVectorMultivariateTaylorFunctionModelDP initial_defect;
-    ValidatedVectorMultivariateTaylorFunctionModelDP residual;
+    ValidatedVectorMultivariateTaylorFunctionModel<Raw> point;
+    ValidatedVectorMultivariateTaylorFunctionModel<Raw> initial_defect;
+    ValidatedVectorMultivariateTaylorFunctionModel<Raw> residual;
 };
+using PosteriorFlowEvidence = TypedPosteriorFlowEvidence<FloatDP>;
+using MPPosteriorFlowEvidence = TypedPosteriorFlowEvidence<FloatMP>;
 
 //! \brief Prepare the existing native Taylor proposal at exactly h.
 //! \details The original recurrence, point selection, differentiation and
@@ -64,6 +67,13 @@ PosteriorFlowEvidence prepare_posterior_flow_evidence(
     bool timed, const FloatDP& limit, DegreeType spatial_degree,
     DegreeType temporal_degree);
 
+MPPosteriorFlowEvidence prepare_posterior_flow_evidence(
+    const ValidatedVectorMultivariateFunction& field,
+    const ExactBoxType& initial, const StepSizeType& duration,
+    const StepSizeType& initial_time, const ExactBoxType& parameters,
+    bool timed, const FloatMP& limit, DegreeType spatial_degree,
+    DegreeType temporal_degree);
+
 //! \brief Prove the existing Picard correction on a native observation.
 //! \details With no observation use the legacy full-domain range operations
 //! and numerical exception contract. With an observation, evaluate shared
@@ -74,6 +84,11 @@ PosteriorFlowEvidence prepare_posterior_flow_evidence(
 //! arithmetic error budgets and any further native conditions still apply.
 std::optional<FloatDP> posterior_flow_radius(
     const PosteriorFlowEvidence& candidate,
+    const std::optional<ExactBoxType>& observation = std::nullopt);
+
+//! \brief Native MP certificate; the observation is an outward restriction chart.
+std::optional<FloatMP> posterior_flow_radius(
+    const MPPosteriorFlowEvidence& candidate,
     const std::optional<ExactBoxType>& observation = std::nullopt);
 
 } // namespace Ariadne::IntegrationDetail

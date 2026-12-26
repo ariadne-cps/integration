@@ -29,6 +29,7 @@
 #define ARIADNE_POSTERIOR_CORRECTION_HPP
 
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "numeric/floats.hpp"
@@ -40,27 +41,35 @@ namespace Ariadne {
 //! defect bounds the norm of the operator applied to zero, and contraction
 //! bounds its Lipschitz constant from the full ball to the local observation.
 //! Both bounds are upper bounds, not estimates of the actual error.
-struct PosteriorCorrectionBounds {
-    FloatDP defect;
-    FloatDP contraction;
+template<class Raw>
+struct TypedPosteriorCorrectionBounds {
+    Raw defect;
+    Raw contraction;
 };
+using PosteriorCorrectionBounds = TypedPosteriorCorrectionBounds<FloatDP>;
 
 //! \brief A uniform observation and a separate endpoint observation on a slab.
-struct PosteriorSlabBounds {
-    PosteriorCorrectionBounds tube;
-    PosteriorCorrectionBounds endpoint;
+template<class Raw>
+struct TypedPosteriorSlabBounds {
+    TypedPosteriorCorrectionBounds<Raw> tube;
+    TypedPosteriorCorrectionBounds<Raw> endpoint;
 };
+using PosteriorSlabBounds = TypedPosteriorSlabBounds<FloatDP>;
 
 namespace PosteriorDetail {
 
 //! \brief Check a finite nonnegative bound.
-inline bool valid_bound(const FloatDP& value) {
-    return is_finite(value) && value >= FloatDP(0u, dp);
+template<class Raw>
+inline bool valid_bound(const Raw& value) {
+    return is_finite(value) && value >= Raw(0u, value.precision());
 }
 
 //! \brief Check both supplied upper bounds.
-inline bool valid_bounds(const PosteriorCorrectionBounds& bounds) {
-    return valid_bound(bounds.defect) && valid_bound(bounds.contraction);
+template<class Raw>
+inline bool valid_bounds(const TypedPosteriorCorrectionBounds<Raw>& bounds,
+                         typename Raw::PrecisionType precision) {
+    return bounds.defect.precision() == precision && bounds.contraction.precision() == precision &&
+           valid_bound(bounds.defect) && valid_bound(bounds.contraction);
 }
 
 } // namespace PosteriorDetail
@@ -69,13 +78,14 @@ inline bool valid_bounds(const PosteriorCorrectionBounds& bounds) {
 //! \details Computes B+Q*r with outward rounding. This bound alone is
 //! not a certificate of existence; the caller must establish the
 //! operator contract and an appropriate fixed-point theorem.
-inline std::optional<FloatDP> posterior_correction_image(
-    const PosteriorCorrectionBounds& bounds, const FloatDP& radius) {
-    if (!PosteriorDetail::valid_bounds(bounds) || !PosteriorDetail::valid_bound(radius)) {
+template<class Raw>
+inline std::optional<Raw> posterior_correction_image(
+    const std::type_identity_t<TypedPosteriorCorrectionBounds<Raw>>& bounds, const Raw& radius) {
+    if (!PosteriorDetail::valid_bounds(bounds, radius.precision()) || !PosteriorDetail::valid_bound(radius)) {
         return std::nullopt;
     }
-    const FloatDPBounds image = FloatDPBounds(bounds.defect) +
-                                FloatDPBounds(bounds.contraction) * FloatDPBounds(radius);
+    const Bounds<Raw> image = Bounds<Raw>(bounds.defect) +
+                              Bounds<Raw>(bounds.contraction) * Bounds<Raw>(radius);
     if (!PosteriorDetail::valid_bound(image.upper_raw())) {
         return std::nullopt;
     }
@@ -85,8 +95,10 @@ inline std::optional<FloatDP> posterior_correction_image(
 //! \brief Check strict self-inclusion using a certified image radius.
 //! \details Independent of metric contraction. Does not itself prove a
 //! fixed point exists, or that the supplied image bound is valid.
-inline bool posterior_strict_self_inclusion(const FloatDP& image, const FloatDP& trial_radius) {
-    return PosteriorDetail::valid_bound(image) && PosteriorDetail::valid_bound(trial_radius) &&
+template<class Raw>
+inline bool posterior_strict_self_inclusion(const Raw& image, const Raw& trial_radius) {
+    return image.precision() == trial_radius.precision() &&
+           PosteriorDetail::valid_bound(image) && PosteriorDetail::valid_bound(trial_radius) &&
            image < trial_radius;
 }
 
@@ -115,18 +127,20 @@ inline bool posterior_strict_self_inclusion(const FloatDP& image, const FloatDP&
 //! The scalar contractive bound here is a sufficient adaptation based
 //! on Banach's fixed-point theorem, not a reproduction of their full
 //! Taylor model inclusion algorithm or symbolic remainder tracking.
-inline std::optional<FloatDP> certify_contractive_correction(
-    const std::vector<PosteriorSlabBounds>& observations, const FloatDP& trial_radius) {
-    const FloatDP zero(0u, dp);
-    const FloatDP one(1u, dp);
+template<class Raw>
+inline std::optional<Raw> certify_contractive_correction(
+    const std::type_identity_t<std::vector<TypedPosteriorSlabBounds<Raw>>>& observations, const Raw& trial_radius) {
+    const auto precision = trial_radius.precision();
+    const Raw zero(0u, precision);
+    const Raw one(1u, precision);
     if (observations.empty() || !PosteriorDetail::valid_bound(trial_radius)) {
         return std::nullopt;
     }
-    FloatDP maximum_defect(zero);
-    FloatDP maximum_contraction(zero);
-    FloatDP maximum_image(zero);
+    Raw maximum_defect(zero);
+    Raw maximum_contraction(zero);
+    Raw maximum_image(zero);
     for (const auto& observation: observations) {
-        if (!PosteriorDetail::valid_bounds(observation.endpoint)) {
+        if (!PosteriorDetail::valid_bounds(observation.endpoint, precision)) {
             return std::nullopt;
         }
         const auto image = posterior_correction_image(observation.tube, trial_radius);
@@ -146,8 +160,8 @@ inline std::optional<FloatDP> certify_contractive_correction(
     if (!(maximum_contraction < one) || !posterior_strict_self_inclusion(maximum_image, trial_radius)) {
         return std::nullopt;
     }
-    const FloatDPBounds refined = FloatDPBounds(maximum_defect) /
-                                  (FloatDPBounds(one) - FloatDPBounds(maximum_contraction));
+    const Bounds<Raw> refined = Bounds<Raw>(maximum_defect) /
+                                (Bounds<Raw>(one) - Bounds<Raw>(maximum_contraction));
     if (PosteriorDetail::valid_bound(refined.upper_raw()) &&
         refined.upper_raw() < maximum_image) {
         return refined.upper_raw();
@@ -159,8 +173,9 @@ inline std::optional<FloatDP> certify_contractive_correction(
 //! \pre global_radius is a certified radius, and bounds apply on the
 //! original trial ball containing that radius. This routine is not a
 //! standalone certificate; it only refines a valid global enclosure.
-inline std::optional<FloatDP> localize_posterior_correction(
-    const PosteriorCorrectionBounds& bounds, const FloatDP& global_radius) {
+template<class Raw>
+inline std::optional<Raw> localize_posterior_correction(
+    const std::type_identity_t<TypedPosteriorCorrectionBounds<Raw>>& bounds, const Raw& global_radius) {
     const auto image = posterior_correction_image(bounds, global_radius);
     if (!image.has_value()) {
         return std::nullopt;
@@ -173,17 +188,21 @@ inline std::optional<FloatDP> localize_posterior_correction(
 //! error, uniformly on the slab and at its right endpoint respectively.
 //! local bounds the zero-incoming-error defect and Lipschitz convolution
 //! on this slab alone, for both observations, on the supplied trial ball.
-struct PosteriorSlabTransferBounds {
-    FloatDP tube_factor;
-    FloatDP endpoint_factor;
-    PosteriorCorrectionBounds local;
+template<class Raw>
+struct TypedPosteriorSlabTransferBounds {
+    Raw tube_factor;
+    Raw endpoint_factor;
+    TypedPosteriorCorrectionBounds<Raw> local;
 };
+using PosteriorSlabTransferBounds = TypedPosteriorSlabTransferBounds<FloatDP>;
 
 //! \brief Certified correction radii for a slab and its right endpoint.
-struct PosteriorSlabCorrectionRadii {
-    FloatDP tube;
-    FloatDP endpoint;
+template<class Raw>
+struct TypedPosteriorSlabCorrectionRadii {
+    Raw tube;
+    Raw endpoint;
 };
+using PosteriorSlabCorrectionRadii = TypedPosteriorSlabCorrectionRadii<FloatDP>;
 
 //! \brief Certify successive restrictions of one continuous reference path.
 //! \details Start with zero incoming error. On each slab, include the
@@ -193,16 +212,17 @@ struct PosteriorSlabCorrectionRadii {
 //! ball and provide an ordered contiguous partition. The reference itself
 //! is not restarted. Endpoint localization supplies the next incoming error.
 //! This is an alternative to, not a weakening of, the global contraction test.
-inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequential_correction(
-    const std::vector<PosteriorSlabTransferBounds>& transfers, const FloatDP& trial_radius) {
+template<class Raw>
+inline std::optional<std::vector<TypedPosteriorSlabCorrectionRadii<Raw>>> certify_sequential_correction(
+    const std::type_identity_t<std::vector<TypedPosteriorSlabTransferBounds<Raw>>>& transfers, const Raw& trial_radius) {
     if (transfers.empty() || !PosteriorDetail::valid_bound(trial_radius)) {
         return std::nullopt;
     }
-    std::vector<PosteriorSlabCorrectionRadii> radii;
+    std::vector<TypedPosteriorSlabCorrectionRadii<Raw>> radii;
     radii.reserve(transfers.size());
-    FloatDP incoming(0u, dp);
+    Raw incoming(0u, trial_radius.precision());
     for (const auto& transfer: transfers) {
-        if (!PosteriorDetail::valid_bounds(transfer.local)) {
+        if (!PosteriorDetail::valid_bounds(transfer.local, trial_radius.precision())) {
             return std::nullopt;
         }
         const auto tube_defect = posterior_correction_image(
@@ -212,7 +232,7 @@ inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequenti
         if (!tube_defect.has_value() || !endpoint_defect.has_value()) {
             return std::nullopt;
         }
-        const PosteriorSlabBounds observation{
+        const TypedPosteriorSlabBounds<Raw> observation{
             {    tube_defect.value(), transfer.local.contraction},
             {endpoint_defect.value(), transfer.local.contraction}
         };
@@ -222,10 +242,32 @@ inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequenti
         }
         const auto tube = localize_posterior_correction(observation.tube, radius.value());
         const auto endpoint = localize_posterior_correction(observation.endpoint, radius.value());
+        if (!tube || !endpoint) return std::nullopt;
         radii.push_back({tube.value(), endpoint.value()});
         incoming = endpoint.value();
     }
     return radii;
+}
+
+//! \brief Historical DP entry points, forwarding to the native theorem.
+inline std::optional<FloatDP> posterior_correction_image(
+    const PosteriorCorrectionBounds& bounds, const FloatDP& radius) {
+    return posterior_correction_image<FloatDP>(bounds, radius);
+}
+inline bool posterior_strict_self_inclusion(const FloatDP& image, const FloatDP& trial_radius) {
+    return posterior_strict_self_inclusion<FloatDP>(image, trial_radius);
+}
+inline std::optional<FloatDP> certify_contractive_correction(
+    const std::vector<PosteriorSlabBounds>& observations, const FloatDP& trial_radius) {
+    return certify_contractive_correction<FloatDP>(observations, trial_radius);
+}
+inline std::optional<FloatDP> localize_posterior_correction(
+    const PosteriorCorrectionBounds& bounds, const FloatDP& radius) {
+    return localize_posterior_correction<FloatDP>(bounds, radius);
+}
+inline std::optional<std::vector<PosteriorSlabCorrectionRadii>> certify_sequential_correction(
+    const std::vector<PosteriorSlabTransferBounds>& transfers, const FloatDP& trial_radius) {
+    return certify_sequential_correction<FloatDP>(transfers, trial_radius);
 }
 
 } // namespace Ariadne
