@@ -138,6 +138,8 @@ class ExponentialSeriesIntegrator final : public IntegratorBase {
     Void _apply_local_accuracy(const std::optional<ExactDouble>& tolerance,
                               const std::optional<Sweeper<FloatDP>>& sweeper) override;
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
+    std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
+        _mp_numerical_producer(const FloatMP& limit) const override;
     ValidatedIntegrationStep _unconditioned_step(const ValidatedIntegrationRequest& request) const override;
     //! \brief Shared single-valued solver with explicit-time metadata.
     ValidatedIntegrationStep _step(

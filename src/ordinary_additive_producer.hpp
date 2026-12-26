@@ -51,6 +51,17 @@ const auto& ordinary_native_radii(const Evidence& proof) {
     else return proof.radii;
 }
 
+//! \brief Normalize a single uniform radius vector or a per-slab envelope.
+template<class Raw, class Evidence>
+TypedNativeParameterErrorEnvelope<Raw> ordinary_native_correction(const Evidence& proof) {
+    if constexpr (std::is_same_v<Evidence, TypedNativeParameterErrorEnvelope<Raw>>)
+        return proof;
+    else {
+        const auto& radii = ordinary_native_radii(proof);
+        return {{radii}, radii};
+    }
+}
+
 //! \brief Representation and method-specific constraints of an additive point.
 //! \details The elapsed-last convention is shared by posterior methods;
 //! it does not change the common covering, composition or retry policy.
@@ -72,7 +83,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
     bool strict_maximum_error = false, bool extended_chart = false,
     const ValidatedFunctionPatchFactory* native_factory = nullptr,
-    OrdinaryAdditiveLayout layout = {}) {
+    OrdinaryAdditiveLayout layout = {},
+    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt) {
     using namespace IntegrationDetail;
     using Model = std::decay_t<decltype(ordinary_native_point(std::declval<const NativeCandidate&>()))>;
     using Maps = TypedNativeParameterAdditiveMaps<Model>;
@@ -175,20 +187,37 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 (layout.elapsed_time_last ? native_parameters.dimension() : 0u);
             const ExactIntervalType forward_time = layout.elapsed_time_last
                 ? ExactIntervalType(0u, request.time_step()) : reference_chart.time;
-            // The immutable point lives on the symmetric reference chart.
-            // Account for native forward restriction and endpoint arithmetic
-            // before measuring the local budget, independently of composition.
-            const auto& point = ordinary_native_point(*native);
-            auto forward_domain = point.domain();
-            forward_domain[time_index] = forward_time;
-            auto forward_point = layout.elapsed_time_last ? point : restriction(point, forward_domain);
-            Maps local{{forward_point},
-                partial_evaluate(forward_point, time_index, StepSizeType(forward_time.upper_bound()))};
-            const auto composition = request.has_initial_mapping() && !symbolic
-                ? std::make_shared<const Composition>(Composition{
-                    {native_additive_branch(point, mapping, parameters, time_index, forward_time, request.conditioning())},
-                    native_additive_branch(local.endpoint, mapping, parameters, std::nullopt, std::nullopt, request.conditioning())})
-                : nullptr;
+            // A method can supply certified reference slabs and its own
+            // independently generated endpoint, or a single immutable point.
+            // Forward restriction, composition and acceptance remain common.
+            auto local = [&]() -> Maps {
+                if constexpr (requires { native->native_maps(); }) {
+                    return native->native_maps();
+                } else {
+                    const auto& point = ordinary_native_point(*native);
+                    auto forward_domain = point.domain();
+                    forward_domain[time_index] = forward_time;
+                    auto forward_point = layout.elapsed_time_last ? point : restriction(point, forward_domain);
+                    return {{forward_point},
+                        partial_evaluate(forward_point, time_index, StepSizeType(forward_time.upper_bound()))};
+                }
+            }();
+            const auto composition = [&]() -> std::shared_ptr<const Composition> {
+                if (!request.has_initial_mapping() || symbolic) return nullptr;
+                std::vector<TypedNativeParameterAdditiveBranch<Model>> branches;
+                if constexpr (requires { native->native_maps(); }) {
+                    branches.reserve(local.reaches.size());
+                    for (const auto& slab : local.reaches)
+                        branches.push_back(native_additive_branch(slab, mapping, parameters, time_index,
+                            slab.domain()[time_index], request.conditioning()));
+                } else {
+                    branches.push_back(native_additive_branch(ordinary_native_point(*native), mapping,
+                        parameters, time_index, forward_time, request.conditioning()));
+                }
+                return std::make_shared<const Composition>(Composition{
+                    std::move(branches), native_additive_branch(local.endpoint, mapping, parameters,
+                        std::nullopt, std::nullopt, request.conditioning())});
+            }();
             auto carried = composition ? prepare_native_additive_maps(*composition) : local;
             const SizeType carried_time = request.has_initial_mapping() ? mapping.argument_size() : time_index;
             const StepSizeType offset = request.has_explicit_time() && !layout.elapsed_time_last
@@ -234,8 +263,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             }
         }();
         if (!proof) return std::nullopt;
-        const auto& radii = ordinary_native_radii(*proof);
-        const Envelope correction{{radii}, radii};
+        const Envelope correction = ordinary_native_correction<Raw>(*proof);
         auto local_error = typed_native_additive_error_envelope(candidate.local, correction);
         if (!local_error) return std::nullopt;
         auto carried_error = candidate.symbolic ? std::nullopt
@@ -257,51 +285,51 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 }
                 return enclosure;
             };
-            const auto local_tube = checked_range(candidate.local.reaches.front(), local_error->reach.front());
-            if (!local_tube || !checked_range(candidate.local.endpoint, local_error->endpoint))
-                return std::nullopt;
             const auto& chart = candidate.reference_chart;
-            if (!chart.supplied_bound_is_existence_evidence) {
-                if constexpr (std::is_same_v<Raw, FloatDP>) {
-                    if (chart.supplied_bound &&
-                        !definitely(subset(cast_exact_box(UpperBoxType(*local_tube)), cast_exact_box(*chart.supplied_bound))))
-                        return std::nullopt;
-                } else {
-                    if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(*local_tube)))
-                        return std::nullopt;
+            for (SizeType i = 0u; i != candidate.local.reaches.size(); ++i) {
+                const auto local_tube = checked_range(candidate.local.reaches[i], local_error->reach[i]);
+                if (!local_tube) return std::nullopt;
+                if (!chart.supplied_bound_is_existence_evidence) {
+                    if constexpr (std::is_same_v<Raw, FloatDP>) {
+                        if (chart.supplied_bound &&
+                            !definitely(subset(cast_exact_box(UpperBoxType(*local_tube)), cast_exact_box(*chart.supplied_bound))))
+                            return std::nullopt;
+                    } else {
+                        if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(*local_tube)))
+                            return std::nullopt;
+                    }
                 }
+                if (carried_error && !checked_range(candidate.carried.reaches[i], carried_error->reach[i]))
+                    return std::nullopt;
             }
-            if (carried_error &&
-                (!checked_range(candidate.carried.reaches.front(), carried_error->reach.front()) ||
-                 !checked_range(candidate.carried.endpoint, carried_error->endpoint))) return std::nullopt;
+            if (!checked_range(candidate.local.endpoint, local_error->endpoint) ||
+                (carried_error && !checked_range(candidate.carried.endpoint, carried_error->endpoint)))
+                return std::nullopt;
         }
         return Proof{std::move(*proof), std::move(*local_error),
             std::move(carried_error)};
     };
-    const auto assemble = [layout](const SeriesCandidate& candidate, const auto& certificates) {
+    const auto assemble = [layout, output_compression](const SeriesCandidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,
-            [](const Proof& proof) {
-                const auto& radii = ordinary_native_radii(proof.native);
-                return Envelope{{radii}, radii};
-            });
+            [](const Proof& proof) { return ordinary_native_correction<Raw>(proof.native); });
         if (candidate.symbolic) {
             if constexpr (std::is_same_v<Raw, FloatDP>)
                 return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
                     candidate.conditioning ? &*candidate.conditioning : nullptr,
                     candidate.initial_time, candidate.time_step(), candidate.native_time_index,
-                    candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
+                    candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset, output_compression);
             else
                 return PreparedSymbolicComposition::assemble_native<Raw>(candidate.local, correction, *candidate.symbolic,
                     candidate.conditioning ? &*candidate.conditioning : nullptr,
                     candidate.initial_time, candidate.time_step(), candidate.native_time_index,
-                    candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset);
+                    candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset, output_compression);
         }
         auto maps = assemble_typed_native_additive_maps(candidate.carried, correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         if (layout.retain_flow_representation)
             maps.representation = FlowStepModelType(maps.reaches[0u]);
         return retain_native_fresh_evidence(std::move(maps), candidate.local, correction,
-            std::nullopt, candidate.interval_composition);
+            std::nullopt, candidate.interval_composition, output_compression);
     };
     // This is the common requested-duration-first qualification path;
     // the existing adaptive native flow_step remains unchanged.
