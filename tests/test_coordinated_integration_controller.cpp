@@ -93,9 +93,11 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                             new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(wrong)));
                         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                             controller.step(*solver, ValidatedIntegrationRequest(field, first, suggest(maximum))));
-                        ARIADNE_TESTING_PROVE(!controller.last_attempt_summary().accepted);
+                        const auto failed = controller.last_attempt_summary();
+                        ARIADNE_TESTING_PROVE(!failed.accepted);
                         ARIADNE_TESTING_EXPECT_EQUAL(controller.propose_maximum_duration(maximum), before);
-                        ARIADNE_TESTING_PROVE(fork.last_attempt_summary().accepted);
+                        const auto fork_summary = fork.last_attempt_summary();
+                        ARIADNE_TESTING_PROVE(fork_summary.accepted);
                         solver->set_function_factory(factory);
                         const auto second = controller.step(*solver, ValidatedIntegrationRequest(field, first, suggest(maximum)));
                         check(second, controller.last_attempt_summary());
@@ -117,9 +119,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                         settings.predict_compatible_affine = false;
                         CoordinatedIntegrationControllerMP duration(settings, limit);
                         const auto uncontrolled = duration.step(*solver, ValidatedIntegrationRequest(field, chart, suggest(cap)));
-                        ARIADNE_TESTING_PROVE(duration.last_attempt_summary().accepted);
-                        ARIADNE_TESTING_PROVE(duration.last_attempt_summary().reaches.empty());
-                        ARIADNE_TESTING_PROVE(!duration.last_attempt_summary().endpoint);
+                        const auto duration_summary = duration.last_attempt_summary();
+                        ARIADNE_TESTING_PROVE(duration_summary.accepted);
+                        ARIADNE_TESTING_PROVE(duration_summary.reaches.empty());
+                        ARIADNE_TESTING_PROVE(!duration_summary.endpoint);
                         ARIADNE_TESTING_EXPECT_EQUAL(uncontrolled.time_step(), cap);
                     }
                 }
