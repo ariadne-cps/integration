@@ -190,8 +190,9 @@ std::optional<NumericalCandidateHandle> generate_prepared_numerical_candidate(
     const ValidatedIntegrationRequest& fixed, SizeType proposal_index,
     const std::optional<TypedNativeProposalFeedback<Raw>>& previous,
     const std::optional<UpperBoxType>& physical_bound = std::nullopt,
-    const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr) {
-    auto candidate = producer.generate(prepared.fixed(fixed, physical_bound, factory_projection),
+    const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr,
+    const std::optional<Vector<FloatMPBounds>>& mp_physical_bound = std::nullopt) {
+    auto candidate = producer.generate(prepared.fixed(fixed, physical_bound, factory_projection, mp_physical_bound),
                                        proposal_index, previous);
     if (!candidate) return std::nullopt;
     auto splitting = prepared.conditioning() != nullptr

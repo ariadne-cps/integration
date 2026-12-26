@@ -391,6 +391,13 @@ std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residu
     DegreeType spatial_degree,
     DegreeType residual_degree);
 
+//! \brief The same divided-power proposal in native MP arithmetic.
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelMP> graded_flow_residual_coefficients(
+    const ValidatedVectorMultivariateFunction& field, const Matrix<FloatMPBounds>& linear,
+    const ExactBoxType& initial, const ExactBoxType& parameters,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    DegreeType spatial_degree, DegreeType residual_degree, MultiplePrecision precision);
+
 } // namespace Ariadne
 
 #endif

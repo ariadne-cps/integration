@@ -39,7 +39,9 @@
 
 namespace Ariadne::IntegrationDetail {
 
-struct AffineNumericalContext;
+template<class Raw> struct TypedAffineNumericalContext;
+using AffineNumericalContext = TypedAffineNumericalContext<FloatDP>;
+using MPAffineNumericalContext = TypedAffineNumericalContext<FloatMP>;
 
 //! \brief One fixed reference chart and absolute forward time interval.
 //! \details The native polynomial chart retains state/time/parameter order.
@@ -58,6 +60,14 @@ struct SeriesFlowChart {
     std::optional<Vector<FloatMPBounds>> supplied_mp_bound = std::nullopt;
     // Internal certified existence tubes are not user hard constraints.
     bool supplied_bound_is_existence_evidence = false;
+    std::shared_ptr<const MPAffineNumericalContext> mp_affine = nullptr;
+    std::optional<Vector<FloatMPBounds>> certified_mp_physical_bound = std::nullopt;
+
+    template<class Raw>
+    const auto& native_affine() const {
+        if constexpr (std::is_same_v<Raw, FloatDP>) return affine;
+        else return mp_affine;
+    }
 };
 
 //! \brief Read a supplied MP tube, or embed the legacy DP tube outward.

@@ -397,47 +397,48 @@ FlowStepTaylorModelType flow_function(const Vector<Differential<FloatBounds<DP>>
 // dense local function g(y)=A^{-1}f(c+Ay), transform the graded arguments to
 // physical coordinates, evaluate the original sparse Procedure, and transform
 // only its result back to local coordinates for the configured fixed-order SERIES capability.
+template<class Raw>
 Void graded_flow_iterate_affine_procedure(
     const Vector<ValidatedProcedure>& physical_p,
-    const Vector<FloatDP>& centre,
-    const Matrix<FloatDP>& A,
-    const Matrix<FloatDPBounds>& inverse_A,
-    Vector<GradedValidatedDifferential>& local_fy,
-    Vector<GradedValidatedDifferential>& physical_fy,
-    List<GradedValidatedDifferential>& physical_tmp,
-    Vector<GradedValidatedDifferential>& local_yta,
-    const Vector<ValidatedNumericType>* direct_physical_values) {
+    const Vector<Raw>& centre,
+    const Matrix<Raw>& A,
+    const Matrix<Bounds<Raw>>& inverse_A,
+    Vector<Graded<Differential<Bounds<Raw>>>>& local_fy,
+    Vector<Graded<Differential<Bounds<Raw>>>>& physical_fy,
+    List<Graded<Differential<Bounds<Raw>>>>& physical_tmp,
+    Vector<Graded<Differential<Bounds<Raw>>>>& local_yta,
+    const Vector<Bounds<Raw>>* direct_physical_values) {
     const SizeType n = physical_p.result_size();
     // graded_flow_init retains the original state/time/parameter signature.
     // Only the first n arguments and the n outputs are transformed.
     const SizeType spatial_arguments = local_yta[0u][0u].argument_size();
     const bool is_autonomous = physical_p.argument_size() == spatial_arguments;
 
-    Vector<GradedValidatedDifferential> physical_yta(local_yta);
+    Vector<Graded<Differential<Bounds<Raw>>>> physical_yta(local_yta);
 
     // Build c+A*y coefficient by coefficient.  Doing this directly on the
     // Differential coefficients preserves the affine dependence instead of
     // compiling it into a denser Procedure in the rotated variables.
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType k = 0u; k != local_yta[i].size(); ++k) {
-            ValidatedDifferential d = nul(local_yta[0u][k]);
+            Differential<Bounds<Raw>> d = nul(local_yta[0u][k]);
             if (k == 0u && direct_physical_values != nullptr) {
                 // Keep the already validated physical flow-box value instead
                 // of interval-mapping the local axis-aligned box back through
                 // A.  Retain the local-coordinate gradient A so only the
                 // zero-order box wrapping is avoided.
-                Covector<FloatDPBounds> gradient(spatial_arguments, FloatDPBounds(0, dp));
+                Covector<Bounds<Raw>> gradient(spatial_arguments, Bounds<Raw>(0u, centre[0u].precision()));
                 for (SizeType j = 0u; j != n; ++j) {
-                    gradient[j] = FloatDPBounds(A[i][j]);
+                    gradient[j] = Bounds<Raw>(A[i][j]);
                 }
-                d = ValidatedDifferential::affine(
+                d = Differential<Bounds<Raw>>::affine(
                     spatial_arguments, d.degree(), (*direct_physical_values)[i], gradient);
             } else {
                 if (k == 0u) {
-                    d += FloatDPBounds(centre[i]);
+                    d += Bounds<Raw>(centre[i]);
                 }
                 for (SizeType j = 0u; j != n; ++j) {
-                    d += local_yta[j][k] * FloatDPBounds(A[i][j]);
+                    d += local_yta[j][k] * Bounds<Raw>(A[i][j]);
                 }
             }
             physical_yta[i][k] = d;
@@ -452,7 +453,7 @@ Void graded_flow_iterate_affine_procedure(
     // coefficient on each call, exactly like compute_procedure does in the
     // ordinary graded iterator.
     for (SizeType i = 0u; i != n; ++i) {
-        ValidatedDifferential gi = nul(physical_fy[0u].back());
+        Differential<Bounds<Raw>> gi = nul(physical_fy[0u].back());
         for (SizeType j = 0u; j != n; ++j) {
             gi += physical_fy[j].back() * inverse_A[i][j];
         }
@@ -483,52 +484,6 @@ Void graded_flow_iterate_affine_procedure(
 
 } // namespace
 
-std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residual_coefficients(
-    const ValidatedVectorMultivariateFunction& field,
-    const Matrix<FloatDPBounds>& linear,
-    const ExactBoxType& initial,
-    const ExactBoxType& parameters,
-    const StepSizeType& initial_time,
-    const StepSizeType& duration,
-    DegreeType spatial_degree,
-    DegreeType residual_degree) {
-    const SizeType n = initial.dimension();
-    const auto domain = product(initial, parameters);
-    const Vector<ValidatedNumericType> x = cast_singleton(initial);
-    const Vector<ValidatedNumericType> a = cast_singleton(parameters);
-    const Vector<ValidatedProcedure> procedure(field);
-    ValidatedDifferential dzero(domain.dimension(), spatial_degree, x.element_characteristics());
-    GradedValidatedDifferential null(0u, dzero);
-    Vector<GradedValidatedDifferential> state(0u, null), values(0u, null);
-    List<GradedValidatedDifferential> temporaries;
-    graded_flow_init(procedure, values, temporaries, state, midpoint(x),
-                     FloatDPBounds(initial_time, dp), midpoint(a), spatial_degree, residual_degree);
-    for (DegreeType k = 0u; k != residual_degree; ++k) {
-        graded_flow_iterate(procedure, values, temporaries, state);
-    }
-    // Append only the last temporal degree using retained procedure temporaries.
-    // Only the local temporal jet is computed; no full-step enclosure is asserted.
-    Ariadne::compute_procedure(procedure, values, temporaries, state);
-    const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-    std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> forcing;
-    forcing.reserve(static_cast<SizeType>(residual_degree) + 1u);
-    FloatDPBounds weight(1u, dp);
-    for (DegreeType k = 0u; k <= residual_degree; ++k) {
-        if (k != 0u) {
-            weight *= FloatDPBounds(duration, dp) * FloatDPBounds(static_cast<unsigned>(k), dp);
-        }
-        Vector<ValidatedDifferential> residual(n, dzero);
-        for (SizeType row = 0u; row != n; ++row) {
-            ValidatedDifferential coefficient = values[row][k];
-            for (SizeType col = 0u; col != n; ++col) {
-                coefficient -= state[col][k] * linear[row][col];
-            }
-            residual[row] = coefficient * weight;
-        }
-        forcing.push_back(make_taylor_function_model(residual, domain, sweeper));
-    }
-    return forcing;
-}
 
 
 namespace {
@@ -576,21 +531,22 @@ Vector<Graded<Differential<X>>> graded_series_direct_branch(
 
 namespace {
 
-IntegrationDetail::GradedSeriesDerivatives graded_affine_series_branch(
+template<class Raw>
+IntegrationDetail::TypedGradedSeriesDerivatives<Raw> graded_affine_series_branch(
     const Vector<ValidatedProcedure>& physical_p,
-    const Vector<FloatDP>& centre, const Matrix<FloatDP>& A,
-    const Matrix<FloatDPBounds>& inverse_A,
-    const Vector<ValidatedNumericType>& states,
-    const Scalar<ValidatedNumericType>& clock,
-    const Vector<ValidatedNumericType>& parameters,
+    const Vector<Raw>& centre, const Matrix<Raw>& A,
+    const Matrix<Bounds<Raw>>& inverse_A,
+    const Vector<Bounds<Raw>>& states,
+    const Bounds<Raw>& clock,
+    const Vector<Bounds<Raw>>& parameters,
     DegreeType so, DegreeType to,
-    const Vector<ValidatedNumericType>* physical_values) {
-    return graded_series_branch<ValidatedNumericType>(physical_p, states, clock, parameters, so, to,
+    const Vector<Bounds<Raw>>* physical_values) {
+    return graded_series_branch<Bounds<Raw>>(physical_p, states, clock, parameters, so, to,
         [&](const auto& state_jet) {
-            GradedValidatedDifferential physical_null(state_jet[0u].characteristics());
-            return [&, physical_field_jet = Vector<GradedValidatedDifferential>(
+            Graded<Differential<Bounds<Raw>>> physical_null(state_jet[0u].characteristics());
+            return [&, physical_field_jet = Vector<Graded<Differential<Bounds<Raw>>>>(
                            states.size(), physical_null),
-                       physical_temporaries = List<GradedValidatedDifferential>(
+                       physical_temporaries = List<Graded<Differential<Bounds<Raw>>>>(
                            physical_p.temporaries_size(), physical_null)]
                 (auto& field_jet, auto&, auto& local_state_jet) mutable {
                     graded_flow_iterate_affine_procedure(physical_p, centre, A, inverse_A,
@@ -608,7 +564,7 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_affine_seri
     const Vector<ValidatedNumericType> dy = cast_singleton(chart.initial);
     const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
     const Scalar<ValidatedNumericType> clock = midpoint(cast_singleton(forwards_backwards_time_domain(chart.time)));
-    return graded_affine_series_branch(physical_p, centre, A, inverse_A,
+    return graded_affine_series_branch<FloatDP>(physical_p, centre, A, inverse_A,
         midpoint(dy), clock, midpoint(da), so, to, nullptr);
 }
 
@@ -620,7 +576,7 @@ IntegrationDetail::GradedSeriesDerivatives IntegrationDetail::graded_affine_seri
     const Vector<ValidatedNumericType> da = cast_singleton(chart.parameters);
     const Scalar<ValidatedNumericType> clock = cast_singleton(chart.time);
     const Vector<ValidatedNumericType> physical_values = cast_singleton(physical_bound);
-    return graded_affine_series_branch(physical_p, centre, A, inverse_A,
+    return graded_affine_series_branch<FloatDP>(physical_p, centre, A, inverse_A,
         by, clock, da, so, to, &physical_values);
 }
 
@@ -810,7 +766,89 @@ IntegrationDetail::TypedSeriesDerivatives<NativeScalar> native_classical_series_
     }
 }
 
+template<class Raw>
+std::vector<ValidatedVectorMultivariateTaylorFunctionModel<Raw>> native_graded_flow_residual_coefficients(
+    const ValidatedVectorMultivariateFunction& field,
+    const Matrix<Bounds<Raw>>& linear,
+    const ExactBoxType& initial,
+    const ExactBoxType& parameters,
+    const StepSizeType& initial_time,
+    const StepSizeType& duration,
+    DegreeType spatial_degree,
+    DegreeType residual_degree, typename Raw::PrecisionType precision) {
+    const SizeType n = initial.dimension();
+    const auto domain = product(initial, parameters);
+    if (n == 0u || linear.row_size() != n || linear.column_size() != n ||
+        field.result_size() != n ||
+        (field.argument_size() != n + parameters.dimension() &&
+         field.argument_size() != n + parameters.dimension() + 1u))
+        throw std::invalid_argument("Incompatible graded residual coefficient dimensions");
+    for (SizeType i = 0u; i != n; ++i)
+        for (SizeType k = 0u; k != n; ++k)
+            if (linear[i][k].precision() != precision)
+                throw std::invalid_argument("Graded residual matrix precision mismatch");
+    const Vector<Bounds<Raw>> x = [&]() -> Vector<Bounds<Raw>> {
+        if constexpr (std::is_same_v<Raw, FloatDP>) return midpoint(cast_singleton(initial));
+        else return series_chart_centres<Raw>(initial, precision);
+    }();
+    const Vector<Bounds<Raw>> a = [&]() -> Vector<Bounds<Raw>> {
+        if constexpr (std::is_same_v<Raw, FloatDP>) return midpoint(cast_singleton(parameters));
+        else return series_chart_centres<Raw>(parameters, precision);
+    }();
+    const Vector<ValidatedProcedure> procedure(field);
+    Differential<Bounds<Raw>> dzero(domain.dimension(), spatial_degree, x.element_characteristics());
+    Graded<Differential<Bounds<Raw>>> null(0u, dzero);
+    Vector<Graded<Differential<Bounds<Raw>>>> state(0u, null), values(0u, null);
+    List<Graded<Differential<Bounds<Raw>>>> temporaries;
+    graded_flow_init(procedure, values, temporaries, state, x,
+                     Bounds<Raw>(initial_time, precision), a, spatial_degree, residual_degree);
+    for (DegreeType k = 0u; k != residual_degree; ++k) {
+        graded_flow_iterate(procedure, values, temporaries, state);
+    }
+    // Append only the last temporal degree using retained procedure temporaries.
+    // Only the local temporal jet is computed; no full-step enclosure is asserted.
+    Ariadne::compute_procedure(procedure, values, temporaries, state);
+    const Sweeper<Raw> sweeper = TrivialSweeper<Raw>(precision);
+    std::vector<ValidatedVectorMultivariateTaylorFunctionModel<Raw>> forcing;
+    forcing.reserve(static_cast<SizeType>(residual_degree) + 1u);
+    Bounds<Raw> weight(1u, precision);
+    for (DegreeType k = 0u; k <= residual_degree; ++k) {
+        if (k != 0u) {
+            weight *= Bounds<Raw>(duration, precision) * Bounds<Raw>(static_cast<unsigned>(k), precision);
+        }
+        Vector<Differential<Bounds<Raw>>> residual(n, dzero);
+        for (SizeType row = 0u; row != n; ++row) {
+            Differential<Bounds<Raw>> coefficient = values[row][k];
+            for (SizeType col = 0u; col != n; ++col) {
+                coefficient -= state[col][k] * linear[row][col];
+            }
+            residual[row] = coefficient * weight;
+        }
+        forcing.push_back(make_taylor_function_model(residual, domain, sweeper));
+    }
+    return forcing;
+}
+
+
 } // namespace
+
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelDP> graded_flow_residual_coefficients(
+    const ValidatedVectorMultivariateFunction& field, const Matrix<FloatDPBounds>& linear,
+    const ExactBoxType& initial, const ExactBoxType& parameters,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    DegreeType spatial_degree, DegreeType residual_degree) {
+    return native_graded_flow_residual_coefficients<FloatDP>(field, linear, initial, parameters,
+        initial_time, duration, spatial_degree, residual_degree, dp);
+}
+
+std::vector<ValidatedVectorMultivariateTaylorFunctionModelMP> graded_flow_residual_coefficients(
+    const ValidatedVectorMultivariateFunction& field, const Matrix<FloatMPBounds>& linear,
+    const ExactBoxType& initial, const ExactBoxType& parameters,
+    const StepSizeType& initial_time, const StepSizeType& duration,
+    DegreeType spatial_degree, DegreeType residual_degree, MultiplePrecision precision) {
+    return native_graded_flow_residual_coefficients<FloatMP>(field, linear, initial, parameters,
+        initial_time, duration, spatial_degree, residual_degree, precision);
+}
 
 IntegrationDetail::SeriesDerivatives IntegrationDetail::classical_series_centre_derivatives(
     const ValidatedVectorMultivariateFunction& field, const SeriesFlowChart& chart,
@@ -1214,6 +1252,55 @@ IntegrationDetail::GradedSeriesDerivatives graded_candidate_range_derivatives(
 
 namespace {
 
+//! \brief Validate the frame before native coefficient evaluation.
+void check_mp_series_frame(const IntegrationDetail::MPAffineNumericalContext& frame,
+    SizeType n, MultiplePrecision precision) {
+    if (frame.centre.size() != n || frame.linear_map.row_size() != n ||
+        frame.linear_map.column_size() != n || frame.inverse_map.row_size() != n ||
+        frame.inverse_map.column_size() != n)
+        throw std::invalid_argument("Incompatible native MP SERIES frame dimensions");
+    for (SizeType i = 0u; i != n; ++i) {
+        if (frame.centre[i].precision() != precision || !is_finite(frame.centre[i]))
+            throw std::invalid_argument("Invalid native MP SERIES frame centre");
+        for (SizeType k = 0u; k != n; ++k) {
+            const auto& inverse_entry = frame.inverse_map[i][k];
+            if (frame.linear_map[i][k].precision() != precision || !is_finite(frame.linear_map[i][k]) ||
+                inverse_entry.precision() != precision || !is_finite(inverse_entry.lower_raw()) ||
+                !is_finite(inverse_entry.upper_raw()) || inverse_entry.lower_raw() > inverse_entry.upper_raw())
+                throw std::invalid_argument("Invalid native MP SERIES frame matrix");
+        }
+    }
+}
+
+Vector<FloatMPBounds> mp_graded_physical_bound(const IntegrationDetail::SeriesFlowChart& chart,
+    const Vector<FloatMPBounds>& local, MultiplePrecision precision) {
+    const auto& affine = *chart.mp_affine;
+    const auto n = local.size();
+    if (chart.certified_mp_physical_bound && chart.certified_mp_physical_bound->size() != n)
+        throw std::invalid_argument("Invalid native MP physical SERIES tube dimension");
+    Vector<FloatMPBounds> result(n, precision);
+    for (SizeType i = 0u; i != n; ++i) {
+        FloatMPBounds value(affine.centre[i]);
+        for (SizeType k = 0u; k != n; ++k) {
+            if (local[k].precision() != precision)
+                throw std::invalid_argument("Invalid native MP local tube precision");
+            value += FloatMPBounds(affine.linear_map[i][k]) * local[k];
+        }
+        if (chart.certified_mp_physical_bound) {
+            const auto& direct = (*chart.certified_mp_physical_bound)[i];
+            if (direct.precision() != precision || !is_finite(direct.lower_raw()) ||
+                !is_finite(direct.upper_raw()) || direct.lower_raw() > direct.upper_raw())
+                throw std::invalid_argument("Invalid native MP physical SERIES tube");
+            const auto lower = max(value.lower_raw(), direct.lower_raw());
+            const auto upper = min(value.upper_raw(), direct.upper_raw());
+            if (lower > upper) throw std::logic_error("Disjoint certified native MP physical SERIES tubes");
+            value = FloatMPBounds(lower, upper);
+        }
+        result.set(i, value);
+    }
+    return result;
+}
+
 template<class Raw>
 IntegrationDetail::TypedGradedSeriesDerivatives<Raw> native_graded_centre(
     const Vector<ValidatedProcedure>& procedure, const IntegrationDetail::SeriesFlowChart& chart,
@@ -1227,6 +1314,11 @@ IntegrationDetail::TypedGradedSeriesDerivatives<Raw> native_graded_centre(
         const auto states = series_chart_centres<Raw>(chart.initial, precision);
         const auto parameters = series_chart_centres<Raw>(chart.parameters, precision);
         const Bounds<Raw> clock(Dyadic(chart.time.lower_bound()), precision);
+        if (chart.mp_affine) {
+            const auto& affine = *chart.mp_affine;
+            return graded_affine_series_branch<Raw>(procedure, affine.centre, affine.linear_map,
+                affine.inverse_map, states, clock, parameters, so, to, nullptr);
+        }
         return graded_series_direct_branch<Bounds<Raw>>(procedure, states, clock, parameters, so, to);
     }
 }
@@ -1240,8 +1332,14 @@ IntegrationDetail::TypedGradedSeriesDerivatives<Raw> native_graded_ranges(
         return graded_candidate_range_derivatives(procedure, chart, bound, so, to);
     } else {
         const Bounds<Raw> clock(Dyadic(chart.time.lower_bound()), Dyadic(chart.time.upper_bound()), precision);
-        return graded_series_direct_branch<Bounds<Raw>>(procedure, bound, clock,
-            series_chart_intervals<Raw>(chart.parameters, precision), so, to);
+        const auto parameters = series_chart_intervals<Raw>(chart.parameters, precision);
+        if (chart.mp_affine) {
+            const auto& affine = *chart.mp_affine;
+            const auto physical = mp_graded_physical_bound(chart, bound, precision);
+            return graded_affine_series_branch<Raw>(procedure, affine.centre, affine.linear_map,
+                affine.inverse_map, bound, clock, parameters, so, to, &physical);
+        }
+        return graded_series_direct_branch<Bounds<Raw>>(procedure, bound, clock, parameters, so, to);
     }
 }
 
@@ -1260,7 +1358,13 @@ IntegrationDetail::TypedGradedSeriesStepCandidate<Raw> prepare_native_graded_ser
     if constexpr (!std::is_same_v<Raw, FloatDP>) {
         using Patch = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
         if (chart.affine || native_picard_model<Patch>(mapping).precision() != precision)
-            throw std::invalid_argument("Native direct graded SERIES requires matching arithmetic without legacy affine provenance");
+            throw std::invalid_argument("Native graded SERIES requires matching arithmetic and provenance");
+        if (chart.mp_affine) check_mp_series_frame(*chart.mp_affine, chart.initial.dimension(), precision);
+        if (!chart.mp_affine && chart.certified_mp_physical_bound)
+            throw std::invalid_argument("Physical tube requires native affine SERIES provenance");
+    } else {
+        if (chart.mp_affine || chart.certified_mp_physical_bound)
+            throw std::invalid_argument("MP affine provenance requires a native MP SERIES candidate");
     }
     const auto duration = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     auto global_bound = [&]() -> std::optional<ClassicalSeriesBound<Raw>> {
@@ -1270,7 +1374,8 @@ IntegrationDetail::TypedGradedSeriesStepCandidate<Raw> prepare_native_graded_ser
             return mp_series_interpolation_bound(bounder, field, chart,
                 series_chart_intervals<Raw>(chart.initial, precision), precision);
     }();
-    Vector<ValidatedProcedure> procedure(chart.affine ? chart.affine->physical_field : field);
+    const auto& affine = chart.native_affine<Raw>();
+    Vector<ValidatedProcedure> procedure(affine ? affine->physical_field : field);
     auto centre = native_graded_centre<Raw>(procedure, chart, spatial_degree, temporal_degree, precision);
     const auto ranges = global_bound
         ? native_graded_ranges<Raw>(procedure, chart, *global_bound, spatial_degree, temporal_degree, precision)

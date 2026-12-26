@@ -49,13 +49,15 @@ std::optional<NumericalCandidateHandle> generate_with_prepared_bound(
     std::optional<ValidatedIntegrationRequest> bounded;
     if (retained) bounded.emplace(CertifiedFlowBoundAccess::fixed(fixed, retained->local));
     std::optional<UpperBoxType> physical;
-    if constexpr (std::is_same_v<Raw, FloatDP>) {
-        if (retained) physical = retained->physical;
+    std::optional<Vector<FloatMPBounds>> mp_physical;
+    if (retained && retained->physical) {
+        if constexpr (std::is_same_v<Raw, FloatDP>)
+            physical = retained->physical;
+        else
+            mp_physical = cast_singleton(*retained->physical);
     }
-    // Only the existing DP original-procedure producer consumes a separate
-    // physical tube; MP Picard consumes the inverse-transformed native tube.
     return generate_prepared_numerical_candidate(producer, prepared,
-        bounded ? *bounded : fixed, slot, previous, physical, factory_projection);
+        bounded ? *bounded : fixed, slot, previous, physical, factory_projection, mp_physical);
 }
 
 //! \brief Attempt-local evidence and completion restart policy shared by DP/MP.

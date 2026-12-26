@@ -613,9 +613,6 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_direct_
     if (min_so == 0u || min_to == 0u || min_so > max_so || min_to > max_to)
         throw std::invalid_argument("Invalid graded SERIES order range");
     const bool original = solver.affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE;
-    if constexpr (!std::is_same_v<Raw, FloatDP>) {
-        if (original) throw std::invalid_argument("Native original affine Procedure evaluation is not yet available");
-    }
     if (original && (min_so != max_so || min_to != max_to))
         throw std::invalid_argument("Original affine Procedure requires fixed SERIES orders");
     const SizeType spatial_count = SizeType(max_so) - SizeType(min_so) + 1u;
@@ -634,7 +631,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_direct_
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType proposal_index, const std::optional<TypedNativeProposalFeedback<Raw>>& previous) mutable
         -> std::optional<TypedGradedSeriesStepCandidate<Raw>> {
-        if (original != static_cast<bool>(chart.affine))
+        if (original != static_cast<bool>(chart.native_affine<Raw>()))
             throw std::invalid_argument("Original affine Procedure requires prepared affine provenance");
         if (proposal_index == 0u) {
             if (previous) throw std::logic_error("Unexpected prior graded SERIES proposal");

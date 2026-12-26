@@ -8758,6 +8758,78 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Exercise the ordinary native Picard producer transaction.
     //! \brief Classical SERIES uses native jets and one retained reference through public continuation.
+    //! \brief Retain native original physical Procedure provenance through affine continuation.
+    void test_mp_original_affine_series_and_residual_coefficients() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.1875_x}, {0.25_x, 0.5_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x[1u], x[1u]-x[1u]});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            GradedTaylorSeriesIntegrator solver(StepMaximumError(1e-6));
+            solver.set_minimum_spacial_order(3u);
+            solver.set_maximum_spacial_order(3u);
+            solver.set_minimum_temporal_order(3u);
+            solver.set_maximum_temporal_order(3u);
+            solver.set_function_factory(ValidatedFunctionPatchFactory(
+                new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper)));
+            solver.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+            const FloatMP limit(0x1p-10_x, precision);
+            for (auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                solver.set_affine_preconditioning(strategy, ExactDouble(0.0009765625));
+                for (auto coordinates : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                    solver.set_affine_bounding_coordinates(coordinates);
+                    const auto first = solver.step_native(ValidatedIntegrationRequest(field, chart, suggest(h), start), limit);
+                    const auto second = solver.step_native(ValidatedIntegrationRequest(field, first, suggest(h)), limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                    for (const auto* result : {&first, &second}) {
+                        ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                        const auto endpoint = result->evolve_model();
+                        const auto* native = dynamic_cast<const M*>(endpoint.raw_pointer());
+                        ARIADNE_TESTING_REQUIRE(native != nullptr);
+                        ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+                        const B elapsed(result->final_time() - start, precision);
+                        for (const auto& a : {chart[0u].lower_bound(), chart[0u].upper_bound()}) {
+                            for (const auto& b : {chart[1u].lower_bound(), chart[1u].upper_bound()}) {
+                                const B x0(Dyadic(a), precision), y0(Dyadic(b), precision);
+                                const auto value = (*native)(Vector<B>{x0, y0});
+                                ARIADNE_TESTING_PROVE(refines(x0 + elapsed*y0, value[0u]));
+                                ARIADNE_TESTING_PROVE(refines(y0, value[1u]));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // For x'=x+t+p and L=1, the residual forcing is exactly t+p.
+            // Its normalized divided-power coefficients are t0+p, h, 0.
+            const auto args = EffectiveScalarMultivariateFunction::coordinates(3u);
+            const ValidatedVectorMultivariateFunction timed(EffectiveVectorMultivariateFunction{args[0u]+args[1u]+args[2u]});
+            const ExactBoxType initial{{0.125_x, 0.1875_x}}, parameters{{0.25_x, 0.5_x}};
+            const Matrix<B> linear(1u, 1u, B(1u, precision));
+            const auto forcing = graded_flow_residual_coefficients(timed, linear, initial, parameters,
+                start, h, 2u, 2u, precision);
+            ARIADNE_TESTING_REQUIRE(forcing.size() == 3u);
+            for (const auto& coefficient : forcing) {
+                ARIADNE_TESTING_EXPECT_EQUAL(coefficient.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(coefficient.domain(), product(initial, parameters));
+            }
+            const B p(0.375_x, precision);
+            const Vector<B> sample{B(0.15625_x, precision), p};
+            ARIADNE_TESTING_PROVE(refines(B(start, precision)+p, forcing[0u](sample)[0u]));
+            ARIADNE_TESTING_PROVE(refines(B(h, precision), forcing[1u](sample)[0u]));
+            ARIADNE_TESTING_PROVE(refines(B(0u, precision), forcing[2u](sample)[0u]));
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                graded_flow_residual_coefficients(timed, linear, initial, parameters, start, h, 2u, 2u, other));
+        }
+    }
+
     void test_mp_graded_series_public_continuation() {
         using NativePatch = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using NativeBounds = FloatMPBounds;
@@ -10605,6 +10677,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_series_public_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);

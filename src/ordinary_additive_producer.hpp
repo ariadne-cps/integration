@@ -100,10 +100,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         if (request.has_symbolic_state() && !symbolic)
             throw std::invalid_argument("Symbolic source and producer arithmetic differ");
         if constexpr (std::is_same_v<Raw, FloatDP>) {
-            if (request.has_native_mp_bounding_box())
-                throw std::invalid_argument("Native MP state tube requires MP producer");
+            if (request.has_native_mp_bounding_box() || request.mp_affine_context())
+                throw std::invalid_argument("Native MP state tube or affine context requires MP producer");
         } else {
-            // The old physical affine provenance remains DP-only.
             if (request.affine_context())
                 throw std::invalid_argument("Native MP producer cannot use legacy DP affine provenance");
         }
@@ -149,7 +148,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             request.has_native_mp_bounding_box()
                 ? std::optional<Vector<FloatMPBounds>>(request.native_mp_bounding_box()) : std::nullopt,
             (request.has_bounding_box() || request.has_native_mp_bounding_box()) &&
-                !request.has_state_bound_constraint()};
+                !request.has_state_bound_constraint(), request.mp_affine_context(),
+            request.certified_mp_physical_bound(initial)};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;

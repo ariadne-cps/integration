@@ -95,13 +95,16 @@ struct CertifiedFlowBoundAccess {
 //! \details The transformed field remains the field used for existence
 //! proofs. Producers may evaluate the original physical field instead,
 //! retaining this frame through generation and leaf certification.
-struct AffineNumericalContext {
+template<class Raw>
+struct TypedAffineNumericalContext {
     ValidatedVectorMultivariateFunction physical_field;
-    Vector<FloatDP> centre;
-    Matrix<FloatDP> linear_map;
-    Matrix<FloatDPBounds> inverse_map;
+    Vector<Raw> centre;
+    Matrix<Raw> linear_map;
+    Matrix<Bounds<Raw>> inverse_map;
     ValidatedFunctionPatchFactory factory;
 };
+using AffineNumericalContext = TypedAffineNumericalContext<FloatDP>;
+using MPAffineNumericalContext = TypedAffineNumericalContext<FloatMP>;
 
 //! \brief Check the representation produced by a configured patch factory.
 //! \details Factory identity or provenance alone says nothing about native
@@ -229,6 +232,8 @@ class FixedNumericalRequest {
     PreparedSymbolicState _symbolic;
     std::shared_ptr<const AffineNumericalContext> _affine;
     std::optional<UpperBoxType> _physical_bound;
+    std::shared_ptr<const MPAffineNumericalContext> _mp_affine;
+    std::optional<Vector<FloatMPBounds>> _mp_physical_bound;
   public:
     explicit FixedNumericalRequest(const ValidatedIntegrationRequest& request,
         const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr)
@@ -254,7 +259,9 @@ class FixedNumericalRequest {
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
                           PreparedSymbolicState symbolic = nullptr,
                           std::shared_ptr<const AffineNumericalContext> affine = nullptr,
-                          std::optional<UpperBoxType> physical_bound = std::nullopt)
+                          std::optional<UpperBoxType> physical_bound = std::nullopt,
+                          std::shared_ptr<const MPAffineNumericalContext> mp_affine = nullptr,
+                          std::optional<Vector<FloatMPBounds>> mp_physical_bound = std::nullopt)
         : FixedNumericalRequest(request) {
         const bool conditioned_inclusion = conditioning != nullptr &&
             request.field_as<ValidatedTimedBoxMultifunctionInterface>() != nullptr;
@@ -274,14 +281,16 @@ class FixedNumericalRequest {
             }
         }
         symbolic.validate(mapping);
-        if (affine != nullptr &&
-            (request.field_as<ValidatedVectorMultivariateFunction>() == nullptr ||
-             affine->centre.size() != request.initial().dimension() ||
-             affine->physical_field.result_size() != request.initial().dimension() ||
-             affine->physical_field.argument_size() !=
-                 request.field_as<ValidatedVectorMultivariateFunction>()->argument_size())) {
+        const auto valid_affine = [&](const auto& context) {
+            return !context ||
+                (request.field_as<ValidatedVectorMultivariateFunction>() != nullptr &&
+                 context->centre.size() == request.initial().dimension() &&
+                 context->physical_field.result_size() == request.initial().dimension() &&
+                 context->physical_field.argument_size() ==
+                    request.field_as<ValidatedVectorMultivariateFunction>()->argument_size());
+        };
+        if ((affine && mp_affine) || !valid_affine(affine) || !valid_affine(mp_affine))
             throw std::invalid_argument("Invalid affine numerical field provenance");
-        }
         if (physical_bound) {
             const auto exact = cast_exact_box(*physical_bound);
             if (!affine || !request.has_bounding_box() || request.has_explicit_time() ||
@@ -291,8 +300,24 @@ class FixedNumericalRequest {
                 throw std::invalid_argument("Invalid certified physical trial tube");
             }
         }
+        if (mp_physical_bound) {
+            if (!mp_affine || !request.has_native_mp_bounding_box() || request.has_explicit_time() ||
+                request.constant_parameter_domain().dimension() != 0u ||
+                mp_physical_bound->size() != request.initial().dimension() ||
+                mp_affine->centre.size() == 0u)
+                throw std::invalid_argument("Invalid certified native MP physical trial tube");
+            const auto precision = mp_affine->centre[0u].precision();
+            for (SizeType i = 0u; i != mp_physical_bound->size(); ++i) {
+                const auto& interval = (*mp_physical_bound)[i];
+                if (interval.precision() != precision || !is_finite(interval.lower_raw()) ||
+                    !is_finite(interval.upper_raw()) || interval.lower_raw() > interval.upper_raw())
+                    throw std::invalid_argument("Invalid native MP physical tube arithmetic");
+            }
+        }
         _physical_bound = std::move(physical_bound);
         _affine = std::move(affine);
+        _mp_affine = std::move(mp_affine);
+        _mp_physical_bound = std::move(mp_physical_bound);
         _symbolic = std::move(symbolic);
         _conditioning = conditioning;
         _independent_mapping = &mapping;
@@ -319,6 +344,12 @@ class FixedNumericalRequest {
     template<class Raw>
     auto native_symbolic_state() const { return _symbolic.native<Raw>(); }
     const std::shared_ptr<const AffineNumericalContext>& affine_context() const { return _affine; }
+    const std::shared_ptr<const MPAffineNumericalContext>& mp_affine_context() const { return _mp_affine; }
+    std::optional<Vector<FloatMPBounds>> certified_mp_physical_bound(const ExactBoxType& reference_initial) const {
+        if (!_mp_physical_bound || !definitely(subset(reference_initial, _request.initial())))
+            return std::nullopt;
+        return _mp_physical_bound;
+    }
     //! \brief The directly certified tube covers only trajectories from the
     //! prepared initial rectangle, at this fixed request's duration.
     std::optional<UpperBoxType> certified_physical_bound(const ExactBoxType& reference_initial) const {
@@ -359,6 +390,7 @@ class PreparedNumericalStep {
     const ValidatedIntegrationRequest* _result_request = nullptr;
     PreparedSymbolicState _symbolic;
     std::shared_ptr<const AffineNumericalContext> _affine;
+    std::shared_ptr<const MPAffineNumericalContext> _mp_affine;
 
   public:
     explicit PreparedNumericalStep(const ValidatedIntegrationRequest& request)
@@ -381,11 +413,13 @@ class PreparedNumericalStep {
                           const ValidatedVectorMultivariateFunctionPatch* conditioning = nullptr,
                           const ValidatedIntegrationRequest* result_request = nullptr,
                           PreparedSymbolicState symbolic = nullptr,
-                          std::shared_ptr<const AffineNumericalContext> affine = nullptr)
+                          std::shared_ptr<const AffineNumericalContext> affine = nullptr,
+                          std::shared_ptr<const MPAffineNumericalContext> mp_affine = nullptr)
         : _numerical(numerical), _chart(original_chart), _inherited(inherited), _mapping(&mapping),
           _conditioning(conditioning), _result_request(result_request),
           _symbolic(std::move(symbolic)),
-          _affine(std::move(affine)) {
+          _affine(std::move(affine)), _mp_affine(std::move(mp_affine)) {
+        if (_affine && _mp_affine) throw std::invalid_argument("Mixed affine provenance");
         const SizeType n = numerical.initial().dimension();
         const auto& parameters = numerical.constant_parameter_domain();
         const SizeType np = parameters.dimension();
@@ -429,11 +463,13 @@ class PreparedNumericalStep {
 
     FixedNumericalRequest fixed(const ValidatedIntegrationRequest& request,
                                 const std::optional<UpperBoxType>& physical_bound = std::nullopt,
-                                const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr) const {
+                                const ValidatedVectorMultivariateFunctionPatch* factory_projection = nullptr,
+                                const std::optional<Vector<FloatMPBounds>>& mp_physical_bound = std::nullopt) const {
         if (_mapping != nullptr)
             return FixedNumericalRequest(request, *_mapping, request.constant_parameter_domain().dimension(),
                                          _conditioning, _symbolic, _affine,
-                                         _affine ? physical_bound : std::nullopt);
+                                         _affine ? physical_bound : std::nullopt,
+                                         _mp_affine, _mp_affine ? mp_physical_bound : std::nullopt);
         return FixedNumericalRequest(request, request.has_initial_mapping() ? nullptr : factory_projection);
     }
 };

@@ -1167,16 +1167,18 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         const auto* symbolic_frame = state.template native_symbolic_mapping<Raw>();
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         std::shared_ptr<const AffineNumericalContext> affine;
-        if constexpr (!mp) {
-            if (graded != nullptr &&
-                graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE)
-                affine = std::make_shared<const AffineNumericalContext>(AffineNumericalContext{
-                    physical_equation, centre, linear_map, native_affine_inverse<Raw>(linear_map), patch_factory});
+        std::shared_ptr<const MPAffineNumericalContext> mp_affine;
+        if (graded != nullptr &&
+            graded->affine_evaluation() == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE) {
+            auto context = std::make_shared<const TypedAffineNumericalContext<Raw>>(TypedAffineNumericalContext<Raw>{
+                physical_equation, centre, linear_map, native_affine_inverse<Raw>(linear_map), patch_factory});
+            if constexpr (mp) mp_affine = std::move(context);
+            else affine = std::move(context);
         }
         const PreparedNumericalStep prepared(numerical, state.parameter_domain(),
             request.inherited_parameter_partition(), state.normalised_mapping(),
             conditioning ? &conditioning->mapping : nullptr, external ? &request : nullptr,
-            symbolic_frame != nullptr ? &symbolic_frame->local : nullptr, affine);
+            symbolic_frame != nullptr ? &symbolic_frame->local : nullptr, affine, mp_affine);
         // Explicit affine bounding selects the coordinates and the
         // configured bounder before the numerical method is invoked.
         // Certify exactly the current common trial duration, including
