@@ -49,8 +49,8 @@ template<class Raw>
 ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>> structural_flow_coordinate(
     const BoxDomainType& domain, SizeType source, SizeType target,
     BoxDomainType& outer_domain, const Sweeper<Raw>& properties) {
-    using S = ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>>;
-    auto coordinate = S::coordinate(domain, source, properties);
+    using CoordinatePatch = ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>>;
+    auto coordinate = CoordinatePatch::coordinate(domain, source, properties);
     const auto& interval = domain[source];
     if (interval == outer_domain[target] && interval.lower_bound() != interval.upper_bound()) {
         const auto bounds = cast_singleton(coordinate.range());
@@ -58,7 +58,7 @@ ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>> structural_flow_coordinate(
             Dyadic(bounds.lower_raw()) < Dyadic(interval.lower_bound()) ||
             Dyadic(bounds.upper_raw()) > Dyadic(interval.upper_bound())) {
             outer_domain[target] = IntervalDomainType(-1, 1);
-            return S(domain, S::ModelType::coordinate(domain.dimension(), source, properties));
+            return CoordinatePatch(domain, CoordinatePatch::ModelType::coordinate(domain.dimension(), source, properties));
         }
     }
     return coordinate;
@@ -391,7 +391,7 @@ namespace Ariadne::IntegrationDetail {
 template<class State>
 State pad_symbolic_flow_arguments(typename State::Polynomial polynomial,
     const State& previous) {
-    using Raw = typename State::Raw;
+    using NativeScalar = typename State::Raw;
     using Remainder = typename State::Remainder;
     if (polynomial.precision() != previous.precision())
         throw std::invalid_argument("Incompatible symbolic argument precision");
@@ -399,10 +399,10 @@ State pad_symbolic_flow_arguments(typename State::Polynomial polynomial,
     const SizeType n = previous.result_size();
     const SizeType count = polynomial.result_size();
     ARIADNE_PRECONDITION(count >= n);
-    const Raw zero(0u, previous.precision());
-    Vector<Raw> centre(count, zero);
-    Vector<Raw> residual(count, zero);
-    Matrix<Raw> generators(count, carried.number_of_generators(), zero);
+    const NativeScalar zero(0u, previous.precision());
+    Vector<NativeScalar> centre(count, zero);
+    Vector<NativeScalar> residual(count, zero);
+    Matrix<NativeScalar> generators(count, carried.number_of_generators(), zero);
     for (SizeType i = 0u; i != n; ++i) {
         centre[i] = carried.centre()[i];
         residual[i] = carried.error()[i];
@@ -413,7 +413,7 @@ State pad_symbolic_flow_arguments(typename State::Polynomial polynomial,
     for (SizeType i = 0u; i != count; ++i) {
         const auto error = polynomial.model(i).error();
         if (error.raw() != zero) {
-            residual[i] = (Error<Raw>(residual[i]) + error).raw();
+            residual[i] = (Error<NativeScalar>(residual[i]) + error).raw();
             polynomial.model(i).set_error(0u);
         }
     }

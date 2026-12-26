@@ -43,8 +43,8 @@ namespace Ariadne::IntegrationDetail {
 //! or compress the symbolic remainder when constructing this enclosure.
 template<class State>
 auto native_symbolic_segment_bounds(const State& state) {
-    using Raw = typename State::Raw;
-    using B = Bounds<Raw>;
+    using NativeScalar = typename State::Raw;
+    using B = Bounds<NativeScalar>;
     const auto precision = state.precision();
     const auto polynomial_range = state.polynomial_part().range();
     const auto remainder = state.symbolic_remainder().bounding_box();
@@ -55,8 +55,8 @@ auto native_symbolic_segment_bounds(const State& state) {
         if (p.precision() != precision || r.precision() != precision)
             throw std::logic_error("Symbolic segment changed arithmetic precision");
         const B perturbed = p + r;
-        const Raw lower = p.lower_raw() < perturbed.lower_raw() ? p.lower_raw() : perturbed.lower_raw();
-        const Raw upper = p.upper_raw() > perturbed.upper_raw() ? p.upper_raw() : perturbed.upper_raw();
+        const NativeScalar lower = p.lower_raw() < perturbed.lower_raw() ? p.lower_raw() : perturbed.lower_raw();
+        const NativeScalar upper = p.upper_raw() > perturbed.upper_raw() ? p.upper_raw() : perturbed.upper_raw();
         if (!is_finite(lower) || !is_finite(upper) || !(lower <= upper))
             throw FlowBoundsException("Nonfinite symbolic flow domain");
         result.set(i, B(lower, upper));
@@ -69,9 +69,9 @@ auto native_symbolic_segment_bounds(const State& state) {
 //! DP chart used for numerical function construction.
 template<class State>
 auto native_symbolic_segment_box(const State& state) {
-    using Raw = typename State::Raw;
+    using NativeScalar = typename State::Raw;
     const auto bounds = native_symbolic_segment_bounds(state);
-    return Box<Interval<UpperBound<Raw>>>(bounds.size(), [&](SizeType i) {
+    return Box<Interval<UpperBound<NativeScalar>>>(bounds.size(), [&](SizeType i) {
         return make_interval(bounds[i]);
     });
 }
