@@ -1982,6 +1982,70 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Predict native thresholds from independent accepted scalar certificates.
+    //! \brief Local tolerance proposals, retuning and recovery stay in native arithmetic.
+    void test_native_mp_coordinated_local_proposal() {
+        using namespace IntegrationDetail;
+        using Proposal = TypedNativeLocalAccuracyProposal<FloatMP>;
+        using Evidence = TypedCoordinatedLocalAccuracyEvidence<FloatMP>;
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision);
+            Dyadic exact_tiny(1u);
+            for (unsigned i = 0u; i != 1100u; ++i) exact_tiny = hlf(exact_tiny);
+            const auto radius = [&](unsigned multiplier) {
+                return FloatMP(exact_tiny * Dyadic(multiplier), precision);
+            };
+            const FloatMP tiny = radius(1u);
+            const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                {std::vector<FloatMP>{radius(8u)}, std::vector<FloatMP>{zero}}, 2u, true,
+                std::nullopt, TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{
+                    radius(16u), 2u, true, 2u, true}};
+            const Proposal baseline{radius(12u), radius(8u), std::nullopt};
+            const std::optional<Proposal> no_history;
+            const auto first = initial_native_local_accuracy(configuration, baseline, no_history, false, precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(*first.step_maximum_error, radius(4u));
+            ARIADNE_TESTING_EXPECT_EQUAL(*first.absolute_sweep_threshold, radius(2u));
+            const auto tighter = tighten_native_local_accuracy(first, precision);
+            ARIADNE_TESTING_REQUIRE(tighter.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(*tighter->step_maximum_error, radius(2u));
+            ARIADNE_TESTING_EXPECT_EQUAL(*tighter->absolute_sweep_threshold, tiny);
+            const auto unchanged = initial_native_local_accuracy(configuration, baseline, tighter, false, precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(*unchanged.step_maximum_error, radius(2u));
+            const auto recovered = initial_native_local_accuracy(configuration, baseline, tighter, true, precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(*recovered.step_maximum_error, FloatMP(hlf(exact_tiny * Dyadic(5u)), precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(*recovered.absolute_sweep_threshold, FloatMP(hlf(hlf(exact_tiny * Dyadic(5u))), precision));
+            ARIADNE_TESTING_EXPECT_EQUAL(recovered.step_maximum_error->precision(), precision);
+            ARIADNE_TESTING_PROVE(*recovered.step_maximum_error > zero);
+            const Proposal ordinary{radius(12u), std::nullopt, radius(8u)};
+            const auto ordinary_trial = initial_native_local_accuracy(configuration, ordinary, no_history, false, precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(*ordinary_trial.ordinary_sweep_budget, radius(2u));
+            ARIADNE_TESTING_PROVE(!ordinary_trial.absolute_sweep_threshold);
+            const Proposal exhausted{std::nullopt, zero, std::nullopt};
+            ARIADNE_TESTING_PROVE(!tighten_native_local_accuracy(exhausted, precision));
+            std::optional<Evidence> local{Evidence{first, {{tiny}}, {radius(2u)}}};
+            certify_native_local_accuracy(radius(4u), *local);
+            ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded, certify_native_local_accuracy(tiny, *local));
+            TypedCoordinatedAccuracyStepRecord<FloatMP> record;
+            auto& branch = record.reaches.emplace_back();
+            branch.allocation.total_targets = {radius(4u)};
+            branch.certified_scalar_errors = {radius(3u)};
+            branch.accepted = true;
+            const std::optional<TypedCoordinatedAffineAccuracyStepRecord<FloatMP>> affine;
+            ARIADNE_TESTING_PROVE(native_local_recovery_margin(local, record, affine, false, radius(4u)));
+            ARIADNE_TESTING_PROVE(!native_local_recovery_margin(local, record, affine, true, radius(4u)));
+            branch.certified_scalar_errors = {radius(4u)};
+            ARIADNE_TESTING_PROVE(!native_local_recovery_margin(local, record, affine, false, radius(4u)));
+            branch.accepted = false;
+            ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                native_local_recovery_margin(local, record, affine, false, radius(4u)));
+            const auto other = MultiplePrecision(precision.bits() == 53u ? 128_bits : 53_bits);
+            const Proposal wrong{FloatMP(1u, other), std::nullopt, std::nullopt};
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                initial_native_local_accuracy(configuration, wrong, no_history, false, precision));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, tighten_native_local_accuracy(wrong, precision));
+        }
+    }
+
     void test_native_mp_coordinated_threshold_prediction() {
         using namespace IntegrationDetail;
         using E = FloatError<FloatMP::PrecisionType>;
@@ -4501,6 +4565,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_native_solvers);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_threshold_prediction);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_coordinated_threshold_prediction);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_native_mp_coordinated_local_proposal);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocation_contract_violations);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_coordinated_controller_configuration_contract);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_allocated_composition_contract_violations);

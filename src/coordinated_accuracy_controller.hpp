@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "coordinated_composition.hpp"
+#include "native_parameter_certification.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/coordinated_integration_controller.hpp"
 #include "integration/integrator_base.hpp"
@@ -80,12 +81,194 @@ void validate_coordinated_accuracy_precision(
         throw std::invalid_argument("Coordinated local allowance and selected precision differ");
 }
 
-//! \brief Local trial settings and independently inspected patch radii.
-struct CoordinatedLocalAccuracyEvidence {
-    LocalAccuracyProposal proposal;
-    std::vector<std::vector<FloatDP>> reaches;
-    std::vector<FloatDP> endpoint;
+//! \brief Native trial settings; absent entries preserve the baseline.
+//! \details The tolerance and both sweep parameters use the actual arithmetic.
+//! This is a proposal, not a local flow certificate.
+template<class Raw>
+struct TypedNativeLocalAccuracyProposal {
+    std::optional<Raw> step_maximum_error;
+    std::optional<Raw> absolute_sweep_threshold;
+    std::optional<Raw> ordinary_sweep_budget;
 };
+
+//! \brief Validate proposal or baseline values before using them in arithmetic.
+template<class Raw>
+void validate_native_local_accuracy_proposal(const TypedNativeLocalAccuracyProposal<Raw>& proposal,
+    typename Raw::PrecisionType precision) {
+    const Raw zero(0u, precision);
+    for (const auto* value : {&proposal.step_maximum_error, &proposal.absolute_sweep_threshold,
+                             &proposal.ordinary_sweep_budget}) {
+        if (!*value) continue;
+        if ((*value)->precision() != precision || !is_finite(**value) || **value < zero)
+            throw std::invalid_argument("Invalid native local accuracy proposal");
+    }
+    if (proposal.step_maximum_error) {
+        if (!(*proposal.step_maximum_error > zero))
+            throw std::invalid_argument("Native local accuracy tolerance must be positive");
+    }
+    if (proposal.absolute_sweep_threshold && proposal.ordinary_sweep_budget)
+        throw std::invalid_argument("Conflicting native sweep parameters");
+}
+
+//! \brief Reserve positive branch allowances and choose the next native trial.
+//! \details Share the historical half-budget rule, baseline cap, accepted
+//! history, bounded 5/4 relaxation and downward sweep division. Zero target
+//! rows still require independent exact certification, not a zero tolerance.
+template<class Raw>
+TypedNativeLocalAccuracyProposal<Raw> initial_native_local_accuracy(
+    const TypedCoordinatedAccuracyConfiguration<Raw>& configuration,
+    const TypedNativeLocalAccuracyProposal<Raw>& baseline,
+    const std::optional<TypedNativeLocalAccuracyProposal<Raw>>& history,
+    bool recovery_margin, typename Raw::PrecisionType precision) {
+    validate_coordinated_accuracy_precision(configuration, precision);
+    if (!configuration.local)
+        throw std::invalid_argument("Missing coordinated local accuracy configuration");
+    validate_native_local_accuracy_proposal(baseline, precision);
+    if (history) validate_native_local_accuracy_proposal(*history, precision);
+    const Raw zero(0u, precision), half(0.5_x, precision);
+    Raw goal = configuration.local->maximum_error;
+    for (const auto* targets : {&configuration.targets.reach, &configuration.targets.endpoint}) {
+        if (!*targets) continue;
+        for (const auto& budget : **targets) {
+            const auto reserved = (Bounds<Raw>(budget) * Bounds<Raw>(half)).lower_raw();
+            if (reserved > zero && reserved < goal) goal = reserved;
+        }
+    }
+    if (baseline.step_maximum_error) {
+        if (*baseline.step_maximum_error < goal) goal = *baseline.step_maximum_error;
+    }
+    const auto relax_prior = [&](const Raw& value) {
+        if (configuration.local->recover && recovery_margin)
+            return (Bounds<Raw>(value) * Bounds<Raw>(1.25_x, precision)).lower_raw();
+        return value;
+    };
+    if (history && history->step_maximum_error) {
+        const Raw prior = relax_prior(*history->step_maximum_error);
+        if (prior > zero && prior < goal) goal = prior;
+    }
+    TypedNativeLocalAccuracyProposal<Raw> proposal;
+    proposal.step_maximum_error = goal;
+    std::optional<Raw> sweep_goal;
+    if (const auto divisor = configuration.local->initial_sweep_divisor)
+        sweep_goal = (Bounds<Raw>(goal) / Bounds<Raw>(*divisor, precision)).lower_raw();
+    const auto sweep_proposal = [&](const Raw& cap, const std::optional<Raw>& prior) {
+        Raw next = cap;
+        if (sweep_goal) {
+            if (*sweep_goal < next) next = *sweep_goal;
+        }
+        if (prior) {
+            const Raw recovered = relax_prior(*prior);
+            if (recovered < next) next = recovered;
+        }
+        return next;
+    };
+    if (baseline.absolute_sweep_threshold)
+        proposal.absolute_sweep_threshold = sweep_proposal(*baseline.absolute_sweep_threshold,
+            history ? history->absolute_sweep_threshold : std::nullopt);
+    else if (baseline.ordinary_sweep_budget)
+        proposal.ordinary_sweep_budget = sweep_proposal(*baseline.ordinary_sweep_budget,
+            history ? history->ordinary_sweep_budget : std::nullopt);
+    return proposal;
+}
+
+//! \brief Strictly tighten a native trial, preserving positive tolerance.
+//! \details A sweep parameter may reach zero; no change means no retuning.
+template<class Raw>
+std::optional<TypedNativeLocalAccuracyProposal<Raw>> tighten_native_local_accuracy(
+    const TypedNativeLocalAccuracyProposal<Raw>& current, typename Raw::PrecisionType precision) {
+    validate_native_local_accuracy_proposal(current, precision);
+    auto next = current;
+    const Raw zero(0u, precision), half(0.5_x, precision);
+    const auto halve = [&](const Raw& value) {
+        return (Bounds<Raw>(value) * Bounds<Raw>(half)).lower_raw();
+    };
+    bool changed = false;
+    if (current.step_maximum_error) {
+        const auto smaller = halve(*current.step_maximum_error);
+        if (smaller > zero && smaller < *current.step_maximum_error) {
+            next.step_maximum_error = smaller;
+            changed = true;
+        }
+    }
+    for (auto* parameter : {&next.absolute_sweep_threshold, &next.ordinary_sweep_budget}) {
+        if (!*parameter) continue;
+        const auto smaller = halve(**parameter);
+        if (smaller < **parameter) {
+            *parameter = smaller;
+            changed = true;
+        }
+    }
+    return changed ? std::optional<TypedNativeLocalAccuracyProposal<Raw>>(next) : std::nullopt;
+}
+
+//! \brief Local trial settings and independently inspected patch radii.
+template<class Raw, class Proposal = TypedNativeLocalAccuracyProposal<Raw>>
+struct TypedCoordinatedLocalAccuracyEvidence {
+    Proposal proposal;
+    std::vector<std::vector<Raw>> reaches;
+    std::vector<Raw> endpoint;
+};
+
+//! \brief Preserve the historical DP proposal API at its explicit boundary.
+using CoordinatedLocalAccuracyEvidence = TypedCoordinatedLocalAccuracyEvidence<FloatDP, LocalAccuracyProposal>;
+
+//! \brief Certify the independent local limit with a typed failing output.
+template<class Raw, class Proposal>
+void certify_native_local_accuracy(const Raw& limit,
+    const TypedCoordinatedLocalAccuracyEvidence<Raw, Proposal>& evidence) {
+    const TypedNativeParameterErrorEnvelope<Raw> errors{evidence.reaches, evidence.endpoint};
+    if (typed_native_parameter_errors_fit(errors, std::optional<Raw>(limit))) return;
+    const auto check = [&](const std::vector<Raw>& radii) {
+        for (SizeType i = 0u; i != radii.size(); ++i)
+            if (radii[i] > limit)
+                throw CompositionAccuracyExceeded(CompositionAccuracyFailure::LocalError, i);
+    };
+    for (const auto& reach : evidence.reaches) check(reach);
+    check(evidence.endpoint);
+}
+
+//! \brief Require complete accepted local and physical certificates with headroom.
+//! \details Every radius must fit three quarters of its own allowance.
+//! A previous rejection suppresses relaxation even after eventual success.
+template<class Raw, class Proposal>
+bool native_local_recovery_margin(
+    const std::optional<TypedCoordinatedLocalAccuracyEvidence<Raw, Proposal>>& local,
+    const TypedCoordinatedAccuracyStepRecord<Raw>& record,
+    const std::optional<TypedCoordinatedAffineAccuracyStepRecord<Raw>>& affine_record,
+    bool rejected, const Raw& limit) {
+    if (!local || rejected) return false;
+    const auto precision = limit.precision();
+    const Raw zero(0u, precision);
+    if (!is_finite(limit) || !(limit > zero))
+        throw std::invalid_argument("Invalid local recovery limit");
+    const auto margin = [&](const Raw& bound) {
+        return (Bounds<Raw>(bound) * Bounds<Raw>(0.75_x, precision)).lower_raw();
+    };
+    const TypedNativeParameterErrorEnvelope<Raw> errors{local->reaches, local->endpoint};
+    if (!typed_native_parameter_errors_fit(errors, std::optional<Raw>(margin(limit)))) return false;
+    const auto branch_fits = [&](const auto& entry) {
+        const auto evidence = composition_certificate(entry);
+        if (!evidence.complete())
+            throw std::logic_error("Cannot recover from incomplete composition certificates");
+        for (SizeType i = 0u; i != evidence.physical_targets.size(); ++i) {
+            const auto& target = evidence.physical_targets[i];
+            const auto& error = evidence.physical_total_errors[i];
+            if (target.precision() != precision || error.precision() != precision ||
+                !is_finite(target) || !is_finite(error) || target < zero || error < zero)
+                throw std::logic_error("Invalid native physical recovery evidence");
+            if (error > margin(target)) return false;
+        }
+        return true;
+    };
+    const auto step_fits = [&](const auto& entry) {
+        for (const auto& reach : entry.reaches)
+            if (!branch_fits(reach)) return false;
+        return !entry.endpoint || branch_fits(*entry.endpoint);
+    };
+    if (!step_fits(record)) return false;
+    if (affine_record && !step_fits(*affine_record)) return false;
+    return true;
+}
 
 //! \brief Distinguish same-cap local retuning from reducing the time cap.
 enum class CoordinatedAccuracyRetry { LocalRetuning,

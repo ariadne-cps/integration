@@ -1178,74 +1178,34 @@ namespace {
 //! respecting the native baseline and the independent local limit.
 //! A zero target is still certified exactly by composition. The historical
 //! configurable ratio supplies a starting sweep cap, not an aggregate bound.
+IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatDP> native_dp_local_proposal(
+    const LocalAccuracyProposal& proposal) {
+    return {proposal.step_maximum_error
+                ? std::optional<FloatDP>(FloatDP(*proposal.step_maximum_error, dp)) : std::nullopt,
+            proposal.absolute_sweep_threshold, proposal.ordinary_sweep_budget};
+}
+
+LocalAccuracyProposal legacy_dp_local_proposal(
+    const IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatDP>& proposal) {
+    return {proposal.step_maximum_error
+                ? std::optional<ExactDouble>(ExactDouble(proposal.step_maximum_error->get_d())) : std::nullopt,
+            proposal.absolute_sweep_threshold, proposal.ordinary_sweep_budget};
+}
+
 LocalAccuracyProposal initial_local_accuracy(const IntegratorBase& integrator,
                                              const IntegrationDetail::CoordinatedAccuracyCandidate& candidate) {
     const auto settings = integrator.local_accuracy_settings();
-    if (!settings) {
+    if (!settings)
         throw std::invalid_argument("Coordinated local accuracy requires a retunable native solver");
-    }
-    const FloatDP zero(0u, dp), half(0.5_x, dp);
-    FloatDP goal = candidate.configuration.local->maximum_error;
-    for (const auto* targets: {&candidate.configuration.targets.reach, &candidate.configuration.targets.endpoint}) {
-        if (*targets) {
-            for (const auto& budget: **targets) {
-                const auto reserved = (FloatDPBounds(budget) * FloatDPBounds(half)).lower_raw();
-                if (reserved > zero && reserved < goal) {
-                    goal = reserved;
-                }
-            }
-        }
-    }
-    if (settings->step_maximum_error) {
-        const FloatDP baseline(*settings->step_maximum_error, dp);
-        if (!is_finite(baseline) || !(baseline > zero)) {
-            throw std::invalid_argument("Invalid native step accuracy baseline");
-        }
-        if (baseline < goal) {
-            goal = baseline;
-        }
-    }
+    LocalAccuracyProposal baseline{settings->step_maximum_error,
+        settings->sweeper.absolute_sweep_threshold(), std::nullopt};
+    if (!baseline.absolute_sweep_threshold)
+        baseline.ordinary_sweep_budget = settings->sweeper.ordinary_sweep_budget();
     const auto& history = candidate.history.local;
-    const auto relax_prior = [&](const FloatDP& value) {
-        if (candidate.configuration.local->recover && candidate.history.local_recovery_margin) {
-            return (FloatDPBounds(value) * FloatDPBounds(1.25_x, dp)).lower_raw();
-        }
-        return value;
-    };
-    if (history && history->step_maximum_error) {
-        const FloatDP prior = relax_prior(FloatDP(*history->step_maximum_error, dp));
-        if (prior > zero && prior < goal) {
-            goal = prior;
-        }
-    }
-    LocalAccuracyProposal proposal;
-    proposal.step_maximum_error = ExactDouble(goal.get_d());
-    const auto divisor = candidate.configuration.local->initial_sweep_divisor;
-    std::optional<FloatDP> sweep_goal;
-    if (divisor) {
-        sweep_goal = (FloatDPBounds(goal) / FloatDPBounds(*divisor, dp)).lower_raw();
-    }
-    const auto sweep_proposal = [&](const FloatDP& baseline, const std::optional<FloatDP>& prior) {
-        FloatDP next = baseline;
-        if (sweep_goal && *sweep_goal < next) {
-            next = *sweep_goal;
-        }
-        if (prior) {
-            const FloatDP recovered = relax_prior(*prior);
-            if (recovered < next) {
-                next = recovered;
-            }
-        }
-        return next;
-    };
-    if (const auto threshold = settings->sweeper.absolute_sweep_threshold()) {
-        proposal.absolute_sweep_threshold = sweep_proposal(
-            *threshold, history ? history->absolute_sweep_threshold : std::nullopt);
-    } else if (const auto budget = settings->sweeper.ordinary_sweep_budget()) {
-        proposal.ordinary_sweep_budget = sweep_proposal(
-            *budget, history ? history->ordinary_sweep_budget : std::nullopt);
-    }
-    return proposal;
+    const auto prior = history ? std::optional(native_dp_local_proposal(*history)) : std::nullopt;
+    return legacy_dp_local_proposal(IntegrationDetail::initial_native_local_accuracy(
+        candidate.configuration, native_dp_local_proposal(baseline), prior,
+        candidate.history.local_recovery_margin, dp));
 }
 
 //! \brief Extract legacy native patch radii before any composition.
@@ -1277,78 +1237,14 @@ IntegrationDetail::NativeParameterErrorEnvelope local_patch_errors(const Validat
 //! \brief One scalar local allowance check for legacy and covering evidence.
 void certify_local_accuracy(const FloatDP& limit,
                             const IntegrationDetail::CoordinatedLocalAccuracyEvidence& evidence) {
-    (void)IntegrationDetail::native_parameter_errors_fit({evidence.reaches, evidence.endpoint}, std::nullopt);
-    const auto check = [&](const std::vector<FloatDP>& values) {
-        for (std::size_t i = 0u; i != values.size(); ++i) {
-            if (values[i] > limit) {
-                throw IntegrationDetail::CompositionAccuracyExceeded(
-                    IntegrationDetail::CompositionAccuracyFailure::LocalError, i);
-            }
-        }
-    };
-    for (const auto& reach: evidence.reaches) {
-        check(reach);
-    }
-    check(evidence.endpoint);
+    IntegrationDetail::certify_native_local_accuracy(limit, evidence);
 }
 
-//! \brief Establish headroom for a bounded, speculative next native proposal.
-//! \details Require every certified local and controlled branch radius to
-//! use at most three quarters of its own allowance. A rejected outer
-//! candidate suppresses immediate relaxation. The check is conservative,
-//! not a guarantee about the next flow or its duration.
+//! \brief Establish headroom from complete native accepted certificates.
 bool local_recovery_margin(const IntegrationDetail::CoordinatedAccuracyAttemptReport& attempt,
                            const FloatDP& limit) {
-    if (!attempt.local || !attempt.rejected_steps.empty()) {
-        return false;
-    }
-    const auto margin = [](const FloatDP& bound) {
-        return (FloatDPBounds(bound) * FloatDPBounds(0.75_x, dp)).lower_raw();
-    };
-    const FloatDP local_cap = margin(limit);
-    const auto local_fits = [&](const std::vector<FloatDP>& radii) {
-        for (const auto& radius: radii) {
-            if (radius > local_cap) {
-                return false;
-            }
-        }
-        return true;
-    };
-    if (!local_fits(attempt.local->endpoint)) {
-        return false;
-    }
-    for (const auto& reach: attempt.local->reaches) {
-        if (!local_fits(reach)) {
-            return false;
-        }
-    }
-    const auto branch_fits = [&](const auto& record) {
-        const auto evidence = IntegrationDetail::composition_certificate(record);
-        if (!evidence.complete()) {
-            throw std::logic_error("Cannot recover from incomplete composition certificates");
-        }
-        for (std::size_t i = 0u; i != evidence.physical_targets.size(); ++i) {
-            if (evidence.physical_total_errors[i] > margin(evidence.physical_targets[i])) {
-                return false;
-            }
-        }
-        return true;
-    };
-    const auto step_fits = [&](const auto& record) {
-        for (const auto& reach: record.reaches) {
-            if (!branch_fits(reach)) {
-                return false;
-            }
-        }
-        return !record.endpoint || branch_fits(*record.endpoint);
-    };
-    if (!step_fits(attempt.record)) {
-        return false;
-    }
-    if (attempt.affine_record && !step_fits(*attempt.affine_record)) {
-        return false;
-    }
-    return true;
+    return IntegrationDetail::native_local_recovery_margin(attempt.local, attempt.record,
+        attempt.affine_record, !attempt.rejected_steps.empty(), limit);
 }
 
 //! \brief Retune only if a positive local radius could release allowance.
@@ -1404,32 +1300,8 @@ bool can_release_local_error(const IntegrationDetail::CoordinatedAccuracyAttempt
 //! \details The native tolerance must stay positive; a sweep parameter
 //! may reach exact zero. No retry is requested if neither can change.
 std::optional<LocalAccuracyProposal> tighten_local_accuracy(const LocalAccuracyProposal& current) {
-    auto next = current;
-    const FloatDP zero(0u, dp), half(0.5_x, dp);
-    const auto halve = [&](const FloatDP& value) {
-        return (FloatDPBounds(value) * FloatDPBounds(half)).lower_raw();
-    };
-    bool changed = false;
-    if (current.step_maximum_error) {
-        const FloatDP value(*current.step_maximum_error, dp);
-        const FloatDP smaller = halve(value);
-        if (smaller > zero && smaller < value) {
-            next.step_maximum_error = ExactDouble(smaller.get_d());
-            changed = true;
-        }
-    }
-    const auto tighten_sweep = [&](std::optional<FloatDP>& parameter) {
-        if (parameter) {
-            const auto smaller = halve(*parameter);
-            if (smaller < *parameter) {
-                parameter = smaller;
-                changed = true;
-            }
-        }
-    };
-    tighten_sweep(next.absolute_sweep_threshold);
-    tighten_sweep(next.ordinary_sweep_budget);
-    return changed ? std::optional<LocalAccuracyProposal>(next) : std::nullopt;
+    const auto next = IntegrationDetail::tighten_native_local_accuracy(native_dp_local_proposal(current), dp);
+    return next ? std::optional(legacy_dp_local_proposal(*next)) : std::nullopt;
 }
 
 } // namespace
