@@ -296,10 +296,12 @@ Void IntegratorBase::_attach_native_directional_continuation(
     using X = Bounds<Raw>;
     using Proof = std::pair<Matrix<X>, IntegrationDetail::TypedDirectionalFlowIncrements<Raw>>;
     const auto& previous_certificates = request._directional_continuations.template get<Raw>();
-    const auto& rows = [&]() -> const std::optional<Matrix<X>>& {
-        if constexpr (std::is_same_v<Raw, FloatDP>) return _directional_directions;
-        else return _native_directional_directions;
-    }();
+    const Matrix<X>* rows = nullptr;
+    if constexpr (std::is_same_v<Raw, FloatDP>) {
+        if (_directional_directions) rows = &*_directional_directions;
+    } else {
+        if (_native_directional_directions) rows = &*_native_directional_directions;
+    }
     const auto* field = request.field_as<ValidatedVectorMultivariateFunction>();
     if (!result.has_evolve_model() || !result.has_reach_models() || !result.reach_time_index()) {
         return;
