@@ -55,6 +55,9 @@ class TestValidatedSteps(unittest.TestCase):
         solver.set_native_mp_sweeper(precision, degree=4, threshold=threshold)
         solver.set_native_affine_preconditioning(AffinePreconditioningStrategy.TRANSLATE, limit)
         self.assertEqual(solver.native_affine_physical_maximum_error(precision), limit)
+        framed = solver.step_at_precision(request, IntegrationStepSelection(limit)).affine_continuation()
+        self.assertIsInstance(framed.state.native_centre_mp(), FloatMPVector)
+        self.assertIsInstance(framed.state.native_normalised_mapping_mp(), ValidatedVectorMultivariateTaylorFunctionModelMP)
         solver.clear_affine_preconditioning()
         solver.set_native_directional_directions(FloatMPBoundsMatrix([[1, 1]], precision))
         trial, trial_limit = solver.with_native_local_accuracy(

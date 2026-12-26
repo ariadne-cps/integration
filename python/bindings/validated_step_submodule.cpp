@@ -28,6 +28,7 @@
 #include "function/taylor_function.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "integration/posterior_taylor_integrator.hpp"
+#include "integration/preconditioning.hpp"
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "pybind11.hpp"
@@ -105,6 +106,38 @@ Void export_validated_steps(pybind11::module& module) {
         .def("reach_sections", &SymbolicTaylorFlowStep::reach_sections)
         .def("evolve_model", &SymbolicTaylorFlowStep::evolve_model, py::return_value_policy::copy);
 
+    using MPSymbolicFrame = TypedSymbolicPreconditionedMapping<FloatMP>;
+    py::class_<SymbolicPreconditionedMapping>(module, "SymbolicPreconditionedMapping")
+        .def_readonly("local", &SymbolicPreconditionedMapping::local)
+        .def_readonly("physical_policy", &SymbolicPreconditionedMapping::physical_policy);
+    py::class_<MPSymbolicFrame>(module, "SymbolicPreconditionedMappingMP")
+        .def_readonly("local", &MPSymbolicFrame::local)
+        .def_readonly("physical_policy", &MPSymbolicFrame::physical_policy);
+    py::class_<PreconditionedState>(module, "PreconditionedState")
+        .def("uses_native_mp", &PreconditionedState::uses_native_mp)
+        .def("centre", &PreconditionedState::centre, py::return_value_policy::copy)
+        .def("linear_map", &PreconditionedState::linear_map, py::return_value_policy::copy)
+        .def("native_centre_mp", &PreconditionedState::native_centre<FloatMP>, py::return_value_policy::copy)
+        .def("native_linear_map_mp", &PreconditionedState::native_linear_map<FloatMP>, py::return_value_policy::copy)
+        .def("local_domain", &PreconditionedState::local_domain, py::return_value_policy::copy)
+        .def("parameter_domain", &PreconditionedState::parameter_domain)
+        .def("normalised_mapping", &PreconditionedState::normalised_mapping, py::return_value_policy::copy)
+        .def("physical_mapping", &PreconditionedState::physical_mapping, py::return_value_policy::copy)
+        .def("has_physical_mapping", &PreconditionedState::has_physical_mapping)
+        .def("native_normalised_mapping_mp", [](const PreconditionedState& state) {
+            return native_patch_copy<MPVector>(state.normalised_mapping());
+        })
+        .def("native_physical_mapping_mp", [](const PreconditionedState& state) {
+            return native_patch_copy<MPVector>(state.physical_mapping());
+        })
+        .def("has_symbolic_mapping", &PreconditionedState::has_symbolic_mapping)
+        .def("symbolic_mapping", &PreconditionedState::symbolic_mapping, py::return_value_policy::reference_internal)
+        .def("native_symbolic_mapping_mp", &PreconditionedState::native_symbolic_mapping<FloatMP>,
+            py::return_value_policy::reference_internal);
+    py::class_<AffineContinuation>(module, "AffineContinuation")
+        .def_property_readonly("strategy", [](const AffineContinuation& data) { return data.strategy; })
+        .def_property_readonly("state", [](const AffineContinuation& data) { return data.state; });
+
     py::class_<ValidatedIntegrationStep>(module, "ValidatedIntegrationStep")
         .def("time_step", &ValidatedIntegrationStep::time_step, py::return_value_policy::copy)
         .def("initial_time", &ValidatedIntegrationStep::initial_time, py::return_value_policy::copy)
@@ -114,6 +147,8 @@ Void export_validated_steps(pybind11::module& module) {
         .def("reach", &ValidatedIntegrationStep::reach, py::return_value_policy::copy)
         .def("evolve", &ValidatedIntegrationStep::evolve, py::return_value_policy::copy)
         .def("native_precision", &ValidatedIntegrationStep::native_precision)
+        .def("native_reach_dp", &ValidatedIntegrationStep::native_reach<FloatDP>, py::return_value_policy::copy)
+        .def("native_evolve_dp", &ValidatedIntegrationStep::native_evolve<FloatDP>, py::return_value_policy::copy)
         .def("native_reach_mp", &ValidatedIntegrationStep::native_reach<FloatMP>, py::return_value_policy::copy)
         .def("native_evolve_mp", &ValidatedIntegrationStep::native_evolve<FloatMP>, py::return_value_policy::copy)
         .def("native_reach_models_mp", [](const ValidatedIntegrationStep& step) {
@@ -144,6 +179,18 @@ Void export_validated_steps(pybind11::module& module) {
         .def("lift_map_to_endpoint_domain", [](const ValidatedIntegrationStep& step, const MPScalar& map) {
             return native_patch_copy<MPScalar>(step.lift_map_to_endpoint_domain(ValidatedScalarMultivariateFunctionPatch(map)));
         })
+        .def("lift_map_to_reach_domain", [](const ValidatedIntegrationStep& step, SizeType slab, const MPScalar& map) {
+            return native_patch_copy<MPScalar>(step.lift_map_to_reach_domain(slab, ValidatedScalarMultivariateFunctionPatch(map)));
+        })
+        .def("lift_map_to_reach_domain", [](const ValidatedIntegrationStep& step, SizeType slab, const MPVector& map) {
+            return native_patch_copy<MPVector>(step.lift_map_to_reach_domain(slab, ValidatedVectorMultivariateFunctionPatch(map)));
+        })
+        .def("lift_map_to_reach_parameter_domain", [](const ValidatedIntegrationStep& step, SizeType slab, const MPScalar& map) {
+            return native_patch_copy<MPScalar>(step.lift_map_to_reach_parameter_domain(slab, ValidatedScalarMultivariateFunctionPatch(map)));
+        })
+        .def("lift_map_to_reach_parameter_domain", [](const ValidatedIntegrationStep& step, SizeType slab, const MPVector& map) {
+            return native_patch_copy<MPVector>(step.lift_map_to_reach_parameter_domain(slab, ValidatedVectorMultivariateFunctionPatch(map)));
+        })
         .def("has_reach_models", &ValidatedIntegrationStep::has_reach_models)
         .def("reach_models", [](const ValidatedIntegrationStep& step) { return python_patches(step.reach_models()); })
         .def("reach_time_index", &ValidatedIntegrationStep::reach_time_index)
@@ -152,6 +199,7 @@ Void export_validated_steps(pybind11::module& module) {
             return python_patches(step.reach_sections(time));
         })
         .def("has_affine_continuation", &ValidatedIntegrationStep::has_affine_continuation)
+        .def("affine_continuation", &ValidatedIntegrationStep::affine_continuation, py::return_value_policy::reference_internal)
         .def("directional_continuations", [](const ValidatedIntegrationStep& step) {
             const auto& certificates = step.directional_continuations();
             return std::vector<DirectionalContinuation>(certificates.begin(), certificates.end());
@@ -226,6 +274,19 @@ Void export_validated_steps(pybind11::module& module) {
             return ValidatedIntegrationRequest::with_conditioning(field, previous, ValidatedScalarMultivariateFunctionPatch(clock),
                 ValidatedVectorMultivariateFunctionPatch(parameters), suggest(maximum));
         }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const MPVector& initial,
+            const StepSizeType& maximum, const StepSizeType& origin, const ExactBoxType& parameters) {
+            return ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(initial), origin, suggest(maximum), parameters);
+        }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time"), py::arg("constant_parameters"))
+        .def("native_initial_mapping_mp", [](const ValidatedIntegrationRequest& request) {
+            return native_patch_copy<MPVector>(request.initial_mapping());
+        })
+        .def("native_initial_clock_mp", [](const ValidatedIntegrationRequest& request) {
+            return native_patch_copy<MPScalar>(request.initial_clock());
+        })
+        .def("native_parameter_mapping_mp", [](const ValidatedIntegrationRequest& request) {
+            return native_patch_copy<MPVector>(request.parameter_mapping());
+        })
         .def("with_native_mp_bounding_box", &ValidatedIntegrationRequest::with_native_mp_bounding_box)
         .def("has_native_mp_bounding_box", &ValidatedIntegrationRequest::has_native_mp_bounding_box)
         .def("native_mp_bounding_box", &ValidatedIntegrationRequest::native_mp_bounding_box, py::return_value_policy::copy)

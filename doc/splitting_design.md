@@ -5174,3 +5174,8 @@ Expose explicit precision selection, native MP bounds and concrete maps, directi
 ### 2026-12-26 — P7.5 decision-path audit: native physical affine allowance
 
 The public affine physical-local allowance was limited to ExactDouble even in native MP steps. Store either the historical exact dyadic allowance or an explicitly native MP allowance in one configuration, preserving the existing DP API and checking the MP bit count before dispatch. The prepared affine completion guard consumes the native value directly, with legacy allowances embedded conservatively into the selected precision. No new algorithm or change to the DP function chart. Expose the native setter/getter in Python; keep Python tests as binding smoke tests (one representative MP precision), leaving numerical qualification in C++. Add a C++ regression for a sub-binary64 budget increment, explicit MP continuation and incompatible arithmetic rejection. CI pending.
+
+
+### 2026-12-26 — P7.5 API audit: native affine and carried-map inspection
+
+Expose read-only affine continuation, checked native MP centre/matrix and ordinary/symbolic local and physical maps in Python, using copies for numerical data. Add missing checked DP result-box accessors, native MP auxiliary reach lifting, timed ordinary map construction and concrete MP request map access. These bindings delegate to existing C++ contracts and never narrow native geometry. Extend the single representative MP smoke scenario with affine result type checks; no new numerical combinations, C++ algorithms, dependency or workflow changes. CI qualification pending.
