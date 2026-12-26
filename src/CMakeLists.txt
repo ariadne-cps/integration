@@ -4,6 +4,7 @@ add_library(INTEGRATION_SRC OBJECT
     single_flow_integrator.cpp
     preconditioning.cpp
     series_flow_evidence.cpp
+    native_graded_procedure.cpp
     native_flow_chart.cpp
     taylor_series_integrator.cpp
     graded_taylor_series_integrator.cpp

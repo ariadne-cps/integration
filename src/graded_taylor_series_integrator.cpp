@@ -778,6 +778,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
     };
     const auto sweeper_for = [&solver, precision](const ExactBoxType& chart) -> Sweeper<Raw> {
         (void)precision;
+        (void)chart;
         if constexpr (std::is_same_v<Raw, FloatDP>) return solver.sweeper();
         else {
             const auto projection = solver.function_factory().create_identity(chart);

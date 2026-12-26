@@ -70,15 +70,17 @@
 #include "utility/tuple.hpp"
 #include "algebra/graded.hpp"
 #include "function/procedure.hpp"
-#include "algebra/fixed_univariate_differential.hpp"
-#include "function/procedure.tpl.hpp"
 
 namespace Ariadne {
 
-// The pinned Function library already provides the DP specialization.
+// The DP specialization is supplied by the pinned Function library.
+// The MP specialization is instantiated in native_graded_procedure.cpp.
 extern template Void _execute(List<Graded<Differential<FloatDPBounds>>>&,
     const List<ProcedureInstruction>&, const List<ValidatedNumber>&,
     const Vector<Graded<Differential<FloatDPBounds>>>&);
+extern template Void _execute(List<Graded<Differential<FloatMPBounds>>>&,
+    const List<ProcedureInstruction>&, const List<ValidatedNumber>&,
+    const Vector<Graded<Differential<FloatMPBounds>>>&);
 
 using FlowStepTaylorModelType = ValidatedVectorMultivariateTaylorFunctionModelDP;
 
