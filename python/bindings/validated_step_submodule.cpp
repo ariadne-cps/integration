@@ -41,6 +41,29 @@ std::vector<ValidatedVectorMultivariateFunctionPatch> python_patches(
     return {patches.begin(), patches.end()};
 }
 
+// Concrete MP Taylor bridges in Function do not inherit the Python
+// type-erased patch classes. Copy the native representation explicitly.
+template<class Native, class Patch>
+Native native_patch_copy(const Patch& patch) {
+    const auto* native = dynamic_cast<const Native*>(patch.raw_pointer());
+    if (native == nullptr)
+        throw std::invalid_argument("Requested native MP Taylor representation is not retained");
+    return *native;
+}
+
+using MPVector = ValidatedVectorMultivariateTaylorFunctionModelMP;
+using MPScalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+using MPDirectional = TypedDirectionalContinuation<FloatMP>;
+using MPSymbolicStep = TypedSymbolicTaylorFlowStep<FloatMP>;
+using MPSymbolicState = SymbolicRemainderPolicy::Function<FloatMP>;
+
+std::vector<MPVector> python_mp_patches(const List<ValidatedVectorMultivariateFunctionPatch>& patches) {
+    std::vector<MPVector> result;
+    result.reserve(patches.size());
+    for (const auto& patch : patches) result.push_back(native_patch_copy<MPVector>(patch));
+    return result;
+}
+
 } // namespace
 
 Void export_validated_steps(pybind11::module& module) {
@@ -55,6 +78,28 @@ Void export_validated_steps(pybind11::module& module) {
         })
         .def_property_readonly("evolve_model", [](const DirectionalContinuation& data) { return data.evolve_model; });
 
+    py::class_<MPDirectional>(module, "DirectionalContinuationMP")
+        .def_readonly("direction", &MPDirectional::direction)
+        .def_readonly("dynamically_selected", &MPDirectional::dynamically_selected)
+        .def_property_readonly("reach_models", [](const MPDirectional& data) {
+            std::vector<MPScalar> result;
+            for (const auto& patch : data.reach_models) result.push_back(native_patch_copy<MPScalar>(patch));
+            return result;
+        })
+        .def_property_readonly("evolve_model", [](const MPDirectional& data) {
+            return native_patch_copy<MPScalar>(data.evolve_model);
+        });
+    py::class_<MPSymbolicStep>(module, "SymbolicTaylorFlowStepMP")
+        .def("reach_models", [](const MPSymbolicStep& step) {
+            const auto& maps = step.reach_models();
+            return std::vector<MPSymbolicState>(maps.begin(), maps.end());
+        })
+        .def("reach_sections", [](const MPSymbolicStep& step, const StepSizeType& time) {
+            const auto maps = step.reach_sections(time);
+            return std::vector<MPSymbolicState>(maps.begin(), maps.end());
+        })
+        .def("evolve_model", &MPSymbolicStep::evolve_model, py::return_value_policy::copy);
+
     py::class_<SymbolicTaylorFlowStep>(module, "SymbolicTaylorFlowStep")
         .def("reach_models", &SymbolicTaylorFlowStep::reach_models, py::return_value_policy::copy)
         .def("reach_sections", &SymbolicTaylorFlowStep::reach_sections)
@@ -68,6 +113,37 @@ Void export_validated_steps(pybind11::module& module) {
         .def("constant_parameter_domain", &ValidatedIntegrationStep::constant_parameter_domain, py::return_value_policy::copy)
         .def("reach", &ValidatedIntegrationStep::reach, py::return_value_policy::copy)
         .def("evolve", &ValidatedIntegrationStep::evolve, py::return_value_policy::copy)
+        .def("native_precision", &ValidatedIntegrationStep::native_precision)
+        .def("native_reach_mp", &ValidatedIntegrationStep::native_reach<FloatMP>, py::return_value_policy::copy)
+        .def("native_evolve_mp", &ValidatedIntegrationStep::native_evolve<FloatMP>, py::return_value_policy::copy)
+        .def("native_reach_models_mp", [](const ValidatedIntegrationStep& step) {
+            return python_mp_patches(step.reach_models());
+        })
+        .def("native_reach_sections_mp", [](const ValidatedIntegrationStep& step, const StepSizeType& time) {
+            return python_mp_patches(step.reach_sections(time));
+        })
+        .def("native_evolve_model_mp", [](const ValidatedIntegrationStep& step) {
+            return native_patch_copy<MPVector>(step.evolve_model());
+        })
+        .def("native_directional_continuations_mp", [](const ValidatedIntegrationStep& step) {
+            const auto& certificates = step.native_directional_continuations<FloatMP>();
+            return std::vector<MPDirectional>(certificates.begin(), certificates.end());
+        })
+        .def("has_symbolic_continuation", &ValidatedIntegrationStep::has_symbolic_continuation)
+        .def("native_symbolic_continuation_mp", &ValidatedIntegrationStep::native_symbolic_continuation<FloatMP>,
+            py::return_value_policy::reference_internal)
+        .def("endpoint_clock_map", [](const ValidatedIntegrationStep& step, const MPScalar& clock) {
+            return native_patch_copy<MPScalar>(step.endpoint_clock_map(ValidatedScalarMultivariateFunctionPatch(clock)));
+        })
+        .def("reach_clock_map", [](const ValidatedIntegrationStep& step, SizeType slab, const MPScalar& clock) {
+            return native_patch_copy<MPScalar>(step.reach_clock_map(slab, ValidatedScalarMultivariateFunctionPatch(clock)));
+        })
+        .def("lift_map_to_endpoint_domain", [](const ValidatedIntegrationStep& step, const MPVector& map) {
+            return native_patch_copy<MPVector>(step.lift_map_to_endpoint_domain(ValidatedVectorMultivariateFunctionPatch(map)));
+        })
+        .def("lift_map_to_endpoint_domain", [](const ValidatedIntegrationStep& step, const MPScalar& map) {
+            return native_patch_copy<MPScalar>(step.lift_map_to_endpoint_domain(ValidatedScalarMultivariateFunctionPatch(map)));
+        })
         .def("has_reach_models", &ValidatedIntegrationStep::has_reach_models)
         .def("reach_models", [](const ValidatedIntegrationStep& step) { return python_patches(step.reach_models()); })
         .def("reach_time_index", &ValidatedIntegrationStep::reach_time_index)
@@ -132,6 +208,27 @@ Void export_validated_steps(pybind11::module& module) {
         .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field, const ValidatedIntegrationStep& previous, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& maximum) { return ValidatedIntegrationRequest::with_conditioning(field, previous, clock, parameters, suggest(maximum)); }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
         .def_static("with_conditioning", [](const ValidatedTimedBoxMultifunctionInterface& field, const ValidatedVectorMultivariateFunctionPatch& initial, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& duration, const UpperBoxType& bound) { return ValidatedIntegrationRequest::with_conditioning(std::cref(field), initial, clock, parameters, duration, bound); }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"), py::arg("duration"), py::arg("physical_bound"), py::keep_alive<0, 1>())
         .def_static("with_conditioning", [](const ValidatedTimedBoxMultifunctionInterface& field, const ValidatedIntegrationStep& previous, const ValidatedScalarMultivariateFunctionPatch& clock, const ValidatedVectorMultivariateFunctionPatch& parameters, const StepSizeType& duration, const UpperBoxType& bound) { return ValidatedIntegrationRequest::with_conditioning(std::cref(field), previous, clock, parameters, duration, bound); }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("duration"), py::arg("physical_bound"), py::keep_alive<0, 1>())
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const MPVector& initial,
+            const StepSizeType& maximum, const StepSizeType& origin) {
+            return ValidatedIntegrationRequest(field, ValidatedVectorMultivariateFunctionPatch(initial), suggest(maximum), origin);
+        }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
+        .def_static("with_maximum_step", [](const ValidatedVectorMultivariateFunction& field, const MPSymbolicState& initial,
+            const StepSizeType& maximum, const StepSizeType& origin) {
+            return ValidatedIntegrationRequest(field, initial, suggest(maximum), origin);
+        }, py::arg("field"), py::arg("initial"), py::arg("maximum_step"), py::arg("initial_time") = StepSizeType(0u))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field, const MPVector& initial,
+            const MPScalar& clock, const MPVector& parameters, const StepSizeType& maximum) {
+            return ValidatedIntegrationRequest::with_conditioning(field, ValidatedVectorMultivariateFunctionPatch(initial),
+                ValidatedScalarMultivariateFunctionPatch(clock), ValidatedVectorMultivariateFunctionPatch(parameters), suggest(maximum));
+        }, py::arg("field"), py::arg("initial"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def_static("with_conditioning", [](const ValidatedVectorMultivariateFunction& field, const ValidatedIntegrationStep& previous,
+            const MPScalar& clock, const MPVector& parameters, const StepSizeType& maximum) {
+            return ValidatedIntegrationRequest::with_conditioning(field, previous, ValidatedScalarMultivariateFunctionPatch(clock),
+                ValidatedVectorMultivariateFunctionPatch(parameters), suggest(maximum));
+        }, py::arg("field"), py::arg("previous"), py::arg("clock"), py::arg("parameters"), py::arg("maximum_step"))
+        .def("with_native_mp_bounding_box", &ValidatedIntegrationRequest::with_native_mp_bounding_box)
+        .def("has_native_mp_bounding_box", &ValidatedIntegrationRequest::has_native_mp_bounding_box)
+        .def("native_mp_bounding_box", &ValidatedIntegrationRequest::native_mp_bounding_box, py::return_value_policy::copy)
         .def("set_affine_local_bound", &ValidatedIntegrationRequest::set_affine_local_bound)
         .def("clear_affine_local_bound", &ValidatedIntegrationRequest::clear_affine_local_bound)
         .def("has_affine_local_bound", &ValidatedIntegrationRequest::has_affine_local_bound)

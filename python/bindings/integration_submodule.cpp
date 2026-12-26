@@ -56,9 +56,29 @@ Void export_integrators(pybind11::module& module) {
 
     pybind11::enum_<ReconditioningStrategy>(module, "ReconditioningStrategy")
         .value("KUHN", ReconditioningStrategy::KUHN);
+    pybind11::class_<IntegrationStepSelection>(module, "IntegrationStepSelection")
+        .def(pybind11::init<DoublePrecision>(), pybind11::arg("precision"))
+        .def(pybind11::init<const FloatMP&>(), pybind11::arg("native_limit"))
+        .def("precision", &IntegrationStepSelection::precision)
+        .def("native_mp_limit", [](const IntegrationStepSelection& selection) -> std::optional<FloatMP> {
+            const auto* limit = selection.native_mp_limit();
+            return limit ? std::optional<FloatMP>(*limit) : std::nullopt;
+        });
+    pybind11::class_<NativeMPLocalAccuracyProposal>(module, "NativeMPLocalAccuracyProposal")
+        .def(pybind11::init([](std::optional<FloatMP> limit, std::optional<FloatMP> threshold,
+                              std::optional<FloatMP> budget) {
+            return NativeMPLocalAccuracyProposal{limit, threshold, budget};
+        }), pybind11::arg("step_maximum_error") = std::nullopt,
+            pybind11::arg("absolute_sweep_threshold") = std::nullopt,
+            pybind11::arg("ordinary_sweep_budget") = std::nullopt)
+        .def_readwrite("step_maximum_error", &NativeMPLocalAccuracyProposal::step_maximum_error)
+        .def_readwrite("absolute_sweep_threshold", &NativeMPLocalAccuracyProposal::absolute_sweep_threshold)
+        .def_readwrite("ordinary_sweep_budget", &NativeMPLocalAccuracyProposal::ordinary_sweep_budget);
     pybind11::class_<IntegratorInterface> integrator_interface_class(module, "IntegratorInterface");
     integrator_interface_class.def("__str__", &__cstr__<IntegratorInterface>);
     integrator_interface_class.def("step", &IntegratorInterface::step);
+    integrator_interface_class.def("step_at_precision", &IntegratorInterface::step_at_precision,
+        pybind11::arg("request"), pybind11::arg("selection"));
     integrator_interface_class.def("reconditioning_strategy", &IntegratorInterface::reconditioning_strategy);
     integrator_interface_class.def("function_factory", &IntegratorInterface::function_factory, pybind11::return_value_policy::copy);
 
@@ -87,6 +107,48 @@ Void export_integrators(pybind11::module& module) {
         .def("set_dynamic_directional_continuation", &IntegratorBase::set_dynamic_directional_continuation, pybind11::arg("enabled"))
         .def("directional_continuation_enabled", &IntegratorBase::directional_continuation_enabled)
         .def("dynamic_directional_continuation_enabled", &IntegratorBase::dynamic_directional_continuation_enabled)
+        .def("step_native", &IntegratorBase::step_native, pybind11::arg("request"), pybind11::arg("native_limit"))
+        .def("step_reconditioned", &IntegratorBase::step_reconditioned,
+            pybind11::arg("request"), pybind11::arg("reconditioning"),
+            pybind11::arg("protected_axes") = std::vector<bool>{},
+            pybind11::arg("auxiliary") = std::vector<ReconditioningAuxiliaryMap>{})
+        .def("step_reconditioned_native", &IntegratorBase::step_reconditioned_native,
+            pybind11::arg("request"), pybind11::arg("native_limit"), pybind11::arg("reconditioning"),
+            pybind11::arg("protected_axes") = std::vector<bool>{},
+            pybind11::arg("auxiliary") = std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>{})
+        // The pinned Algebra binding exports DP sweepers only. Construct the
+        // native policy here, with no conversion of its numerical parameter.
+        .def("set_native_mp_sweeper", [](IntegratorBase& integrator, MultiplePrecision precision,
+                std::optional<DegreeType> degree, std::optional<FloatMP> threshold,
+                std::optional<FloatMP> budget) {
+            if (threshold && budget)
+                throw std::invalid_argument("Specify only one native sweep parameter");
+            for (const auto* value : {&threshold, &budget})
+                if (*value && ((*value)->precision() != precision || !is_finite(**value) ||
+                    **value < FloatMP(0u, precision)))
+                    throw std::invalid_argument("Invalid native sweep parameter");
+            if (budget && !degree)
+                throw std::invalid_argument("Native error budget requires a degree cap");
+            if (degree && budget)
+                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *degree, GradedSweepMode::ErrorBudget, *budget));
+            else if (degree && threshold)
+                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *degree, GradedSweepMode::Threshold, *threshold));
+            else if (degree)
+                integrator.set_native_mp_sweeper(GradedPolicySweeper<FloatMP>(precision, *degree));
+            else if (threshold)
+                integrator.set_native_mp_sweeper(ThresholdSweeper<FloatMP>(precision, *threshold));
+            else
+                integrator.set_native_mp_sweeper(TrivialSweeper<FloatMP>(precision));
+        }, pybind11::arg("precision"), pybind11::arg("degree") = std::nullopt,
+           pybind11::arg("threshold") = std::nullopt, pybind11::arg("budget") = std::nullopt)
+        .def("native_local_accuracy_settings", &IntegratorBase::native_local_accuracy_settings)
+        .def("with_native_local_accuracy", [](const IntegratorBase& integrator, const FloatMP& limit,
+                                               const NativeMPLocalAccuracyProposal& proposal) {
+            auto trial = integrator.with_native_local_accuracy(limit, proposal);
+            return pybind11::make_tuple(std::move(trial.solver), trial.limit);
+        }, pybind11::arg("limit"), pybind11::arg("proposal"))
+        .def("set_native_directional_directions", &IntegratorBase::set_native_directional_directions,
+            pybind11::arg("directions"))
         .def("set_directional_directions", &IntegratorBase::set_directional_directions, pybind11::arg("directions"))
         .def("clear_directional_directions", &IntegratorBase::clear_directional_directions)
         .def("set_affine_preconditioning", [](IntegratorBase& integrator, AffinePreconditioningStrategy strategy, double maximum_error, const ExactDouble& minimum_step) { integrator.set_affine_preconditioning(strategy, ExactDouble(maximum_error), MinimumStepSize(minimum_step)); }, pybind11::arg("strategy"), pybind11::arg("physical_maximum_error"), pybind11::arg("minimum_step") = DEFAULT_MINIMUM_STEP_SIZE.value())
@@ -171,8 +233,10 @@ Void export_integrators(pybind11::module& module) {
 }
 
 Void export_validated_steps(pybind11::module& module);
+Void export_coordinated_integration(pybind11::module& module);
 
 Void integration_submodule(pybind11::module& module) {
     export_integrators(module);
     export_validated_steps(module);
+    export_coordinated_integration(module);
 }
