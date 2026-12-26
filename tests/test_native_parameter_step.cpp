@@ -7738,6 +7738,77 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Exercise the common affine transaction through public MP dispatch.
+    //! \brief Public native affine symbolic dispatch, both endpoint policies.
+    void test_mp_public_affine_symbolic_dispatch() {
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using State = SymbolicRemainderPolicy::Function<FloatMP>;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType start(0.5_x), h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinates(2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            x[0u]-x[0u]+1, x[1u]-x[1u]});
+        const SymbolicRemainderPolicy policy(16u);
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP zero(0u, precision), one(1u, precision), radius(0.03125_x, precision);
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const State initial(M::identity(chart, exact),
+                State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, radius),
+                    Vector<FloatMP>(2u, zero)), policy);
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            const FloatMP limit(0.0009765625_x, precision);
+            for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                solver->set_remainder_policy(policy);
+                for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                    solver->set_affine_preconditioning(strategy, ExactDouble(0.0009765625));
+                    for (const auto endpoint : {AffineEndpointEvaluation::NATIVE_ENDPOINT,
+                                                AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION}) {
+                        solver->set_affine_endpoint_evaluation(endpoint);
+                        for (const auto coordinates : {AffineBoundingCoordinates::NATIVE, AffineBoundingCoordinates::PHYSICAL}) {
+                            solver->set_affine_bounding_coordinates(coordinates);
+                            const auto first = solver->step_native(ValidatedIntegrationRequest(field, initial, suggest(h), start), limit);
+                            const auto second = solver->step_native(ValidatedIntegrationRequest(field, first, suggest(h)), limit);
+                            ARIADNE_TESTING_EXPECT_EQUAL(first.initial_time(), start);
+                            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                            for (const auto* result : {&first, &second}) {
+                                ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
+                                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                                const auto& frame = result->affine_continuation()->state;
+                                ARIADNE_TESTING_REQUIRE(frame.native_symbolic_mapping<FloatMP>() != nullptr);
+                                ARIADNE_TESTING_EXPECT_EQUAL(frame.parameter_domain(), chart);
+                                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                                const auto* flow = result->native_symbolic_continuation<FloatMP>();
+                                ARIADNE_TESTING_REQUIRE(flow != nullptr);
+                                const auto check = [&](const State& branch, const StepSizeType& instant) {
+                                    ARIADNE_TESTING_EXPECT_EQUAL(branch.precision(), precision);
+                                    ARIADNE_TESTING_EXPECT_EQUAL(branch.domain(), chart);
+                                    const auto value = branch(Vector<B>(2u, B(zero)));
+                                    const B elapsed(instant-start, precision);
+                                    ARIADNE_TESTING_PROVE(refines(elapsed-B(radius), value[0u]));
+                                    ARIADNE_TESTING_PROVE(refines(elapsed+B(radius), value[0u]));
+                                    ARIADNE_TESTING_EXPECT_EQUAL(value[1u].lower_raw(), -radius);
+                                    ARIADNE_TESTING_EXPECT_EQUAL(value[1u].upper_raw(), radius);
+                                    ARIADNE_TESTING_PROVE(branch.symbolic_remainder().support(Vector<FloatMP>{one,-one}).raw() < radius);
+                                };
+                                check(flow->reach_section(result->initial_time()+hlf(result->time_step())),
+                                    result->initial_time()+hlf(result->time_step()));
+                                check(flow->evolve_model(), result->final_time());
+                                ARIADNE_TESTING_EXPECT_EQUAL(result->native_evolve<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    //! \brief Exercise the common affine transaction through public MP dispatch.
     void test_mp_public_affine_dispatch() {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -7806,7 +7877,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Public affine conditioning retains native clock/state/parameter fibres.
-    void test_mp_public_affine_conditioning() {
+    void check_mp_public_affine_conditioning(bool symbolic) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
@@ -7835,6 +7906,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             graded.set_maximum_error_refinement_iterations(2u);
             for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
                 solver->set_function_factory(factory);
+                if (symbolic) solver->set_remainder_policy(SymbolicRemainderPolicy(16u));
                 for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
                     solver->set_affine_preconditioning(strategy, ExactDouble(0.0009765625));
                     solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
@@ -7853,6 +7925,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_REQUIRE(result->has_affine_continuation());
                         ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
                         const auto& frame = result->affine_continuation()->state;
+                        if (symbolic) {
+                            ARIADNE_TESTING_REQUIRE(result->native_symbolic_continuation<FloatMP>() != nullptr);
+                            ARIADNE_TESTING_REQUIRE(frame.native_symbolic_mapping<FloatMP>() != nullptr);
+                        }
                         ARIADNE_TESTING_PROVE(frame.uses_native_mp());
                         ARIADNE_TESTING_EXPECT_EQUAL(frame.parameter_domain(), chart);
                         ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
@@ -7913,6 +7989,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }
         }
     }
+
+    void test_mp_public_affine_conditioning() { check_mp_public_affine_conditioning(false); }
+    void test_mp_public_affine_symbolic_conditioning() { check_mp_public_affine_conditioning(true); }
 
     //! \brief Public physical sections compose the native reach on the carried chart.
     void test_mp_public_affine_physical_sections() {
@@ -9910,7 +9989,9 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_explicit_affine_bounder);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);

@@ -266,8 +266,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, native_limit->precision())))
             throw std::invalid_argument("Native MP step requires a finite positive tolerance");
         if (coordinated != nullptr ||
-            (native_symbolic_policy != nullptr &&
-             (_affine_configuration || source._affine_continuation || source.has_native_mp_bounding_box())) ||
+            (native_symbolic_policy != nullptr && !_affine_configuration &&
+             (source._affine_continuation || source.has_native_mp_bounding_box())) ||
             (native_symbolic_policy == nullptr && source.has_symbolic_initial_mapping()) ||
             source.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
             this->directional_continuation_enabled() ||
@@ -307,6 +307,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     // publish a bounding hint. No mutable integrator/clone history.
     auto dispatch = [&]() -> ValidatedIntegrationStep {
         if (native_limit != nullptr) {
+            if (_affine_configuration)
+                return this->_affine_step(request, native_symbolic_policy, nullptr, native_limit);
             if (native_symbolic_policy != nullptr) {
                 using namespace IntegrationDetail;
                 const auto previous = prepare_native_symbolic_initial_state<FloatMP>(
@@ -327,8 +329,6 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                     request.inherited_parameter_partition(), observation, nullptr, nullptr, &previous);
                 return this->_accept_mp_producer(prepared, *native_limit);
             }
-            if (_affine_configuration)
-                return this->_affine_step(request, nullptr, nullptr, native_limit);
             return this->_accept_mp_producer(IntegrationDetail::PreparedNumericalStep(request), *native_limit);
         }
         if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {

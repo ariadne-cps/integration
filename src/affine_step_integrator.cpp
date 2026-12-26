@@ -982,8 +982,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     constexpr bool mp = std::is_same_v<Raw, FloatMP>;
     const auto precision = [&]() {
         if constexpr (mp) {
-            if (native_limit == nullptr || coordinated != nullptr || symbolic_policy != nullptr)
-                throw std::invalid_argument("Native MP affine step requires interval completion");
+            if (native_limit == nullptr || coordinated != nullptr)
+                throw std::invalid_argument("Native MP affine step requires native completion");
             return native_limit->precision();
         } else {
             return dp;
@@ -1020,10 +1020,17 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     const auto* timed = request.field_as<ValidatedTimedBoxMultifunctionInterface>();
     const auto& patch_factory = this->function_factory();
     const auto parameters = request.constant_parameter_domain();
-    const auto symbolic_initial = symbolic_policy != nullptr
-                                    ? std::optional(this->_symbolic_initial_state(
-                                          request, *symbolic_policy, field == nullptr && (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr || dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr)))
-                                    : std::nullopt;
+    using State = SymbolicRemainderPolicy::Function<Raw>;
+    using Flow = TypedSymbolicTaylorFlowStep<Raw>;
+    const auto symbolic_initial = [&]() -> std::optional<State> {
+        if (symbolic_policy == nullptr) return std::nullopt;
+        if constexpr (mp)
+            return prepare_native_symbolic_initial_state<Raw>(request, patch_factory, *symbolic_policy, precision);
+        else
+            return this->_symbolic_initial_state(request, *symbolic_policy,
+                field == nullptr && (dynamic_cast<const TaylorMultifunctionIntegrator*>(this) != nullptr ||
+                                     dynamic_cast<const SelectedParametricMultifunctionIntegrator*>(this) != nullptr));
+    }();
     const auto mapping = [&]() -> ValidatedVectorMultivariateFunctionPatch {
         if (symbolic_initial) {
             return ValidatedVectorMultivariateFunctionPatch(symbolic_initial->materialize());
@@ -1038,13 +1045,21 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         const auto* probe = dynamic_cast<const NativeMapping*>(factory_probe.raw_pointer());
         if (native == nullptr || probe == nullptr || native->precision() != precision || probe->precision() != precision)
             throw std::invalid_argument("Native affine map, factory and budget precision differ");
-        if (!request.has_initial_mapping()) {
+        if (!request.has_initial_mapping() && !request.has_symbolic_initial_mapping()) {
             for (SizeType i = 0u; i != native->result_size(); ++i)
                 if (native->model(i).error().raw() != Raw(0u, precision))
                     throw std::invalid_argument("Inexact native affine initial projection");
         }
     }
     if (request.has_bounding_box() || request.has_native_mp_bounding_box()) {
+        if (symbolic_initial) {
+            const auto segment = native_symbolic_segment_bounds(*symbolic_initial);
+            const Box<Interval<UpperBound<Raw>>> box(segment.size(), [&](SizeType i) {
+                return make_interval(segment[i]);
+            });
+            if (!native_compression_box_fits<Raw>(box, precision, request))
+                throw std::invalid_argument("Symbolic initial segment exceeds the supplied physical bound");
+        }
         const auto [initial_range, initial_precision] = native_step_map_range<Raw>(mapping);
         if (!native_compression_box_fits<Raw>(initial_range, initial_precision, request))
             throw std::invalid_argument("Preconditioned initial map exceeds the supplied physical bound");
@@ -1058,17 +1073,18 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         if (frame != nullptr && (frame->uses_native_mp() != mp ||
             frame->native_centre<Raw>().zero_element().precision() != precision))
             throw std::invalid_argument("Affine continuation precision differs from requested arithmetic");
-        const auto* carried = frame != nullptr ? frame->symbolic_mapping() : nullptr;
+        const auto* carried = frame != nullptr ? frame->native_symbolic_mapping<Raw>() : nullptr;
         if (symbolic_initial) {
             if (carried != nullptr &&
                 carried->physical_policy.max_generators == symbolic_policy->max_generators) {
                 return *frame;
             }
             if (frame != nullptr) {
-                return PreconditionedState(frame->centre(), frame->linear_map(), *symbolic_initial);
+                return PreconditionedState(frame->native_centre<Raw>(), frame->native_linear_map<Raw>(), *symbolic_initial);
             }
-            const auto chosen = precondition_state(symbolic_initial->polynomial_part(), patch_factory, configuration.strategy);
-            return PreconditionedState(chosen.centre(), chosen.linear_map(), *symbolic_initial);
+            const ValidatedVectorMultivariateFunctionPatch polynomial(symbolic_initial->polynomial_part());
+            const auto chosen = factor_native_interval_state<Raw>(polynomial, patch_factory, configuration.strategy);
+            return PreconditionedState(chosen.centre, chosen.linear_map, *symbolic_initial);
         }
         if (frame != nullptr && carried == nullptr) {
             return *frame;
@@ -1135,9 +1151,14 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         // Completion may need to restore stationary rows using named shared
         // remainder coordinates. Prepare their composition domain now, not
         // after the native point has already been generated and certified.
-        const auto stationary_preparation = symbolic_initial
-            ? std::optional(PreparedSymbolicComposition::prepare_stationary_physical(state, *symbolic_initial))
-            : std::nullopt;
+        const auto stationary_preparation = [&]()
+            -> std::optional<PreparedSymbolicComposition::TypedStationaryPreparation<Raw>> {
+            if (!symbolic_initial) return std::nullopt;
+            if constexpr (mp)
+                return PreparedSymbolicComposition::prepare_stationary_physical_native<Raw>(state, *symbolic_initial);
+            else
+                return PreparedSymbolicComposition::prepare_stationary_physical(state, *symbolic_initial);
+        }();
         const auto& numerical_domain = stationary_preparation
             ? stationary_preparation->numerical_domain : state.local_domain();
         ValidatedIntegrationRequest numerical = numerical_timed
@@ -1146,7 +1167,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             : ValidatedIntegrationRequest(transformed, numerical_domain, suggest(request.time_step()), start);
         numerical._maximum_step = request.step_size_is_maximum();
         numerical.validate();
-        const auto* symbolic_frame = state.symbolic_mapping();
+        const auto* symbolic_frame = state.native_symbolic_mapping<Raw>();
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         std::shared_ptr<const AffineNumericalContext> affine;
         if constexpr (!mp) {
@@ -1251,12 +1272,17 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             // validated flow on the full native rectangle.
             auto physical = [&]() -> ValidatedIntegrationStep {
                 if (symbolic_frame != nullptr) {
-                    const auto* local = tentative.symbolic_continuation();
+                    const auto* local = tentative.native_symbolic_continuation<Raw>();
                     if (local == nullptr)
                         throw std::logic_error("Prepared affine symbolic step lost its native continuation");
-                    auto reconstructed = PreparedSymbolicComposition::reconstruct_physical(*local, state);
-                    return retain_symbolic_continuation(
-                        std::make_shared<const SymbolicTaylorFlowStep>(std::move(reconstructed)));
+                    auto reconstructed = [&]() {
+                        if constexpr (mp)
+                            return PreparedSymbolicComposition::reconstruct_physical_native(*local, state);
+                        else
+                            return PreparedSymbolicComposition::reconstruct_physical(*local, state);
+                    }();
+                    return retain_native_symbolic_continuation<Raw>(
+                        std::make_shared<const Flow>(std::move(reconstructed)));
                 }
                 return reconstruct_native_affine_step<Raw>(
                     tentative, centre, linear_map, patch_factory);
@@ -1271,20 +1297,29 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                 last_completion_rejection = "nonfinite fresh physical evidence";
                 return false;
             }
-            if constexpr (!mp) if (symbolic_frame != nullptr) {
+            if (symbolic_frame != nullptr) {
                 bool any_stationary = false;
                 for (SizeType i = 0u; i != stationary.size(); ++i)
                     any_stationary = any_stationary || stationary[i];
                 const bool controlled = coordinated != nullptr && coordinated->supports_prepared_composition();
                 if (any_stationary || controlled || section_endpoint) {
                     try {
-                        auto restored = PreparedSymbolicComposition::restore_stationary_physical(
-                            *tentative.symbolic_continuation(), state, *symbolic_initial, *stationary_preparation,
-                            stationary, fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
-                            controlled ? coordinated : nullptr,
-                            section_endpoint ? &fresh_physical->points.endpoint : nullptr);
-                        physical = retain_symbolic_continuation(
-                            std::make_shared<const SymbolicTaylorFlowStep>(std::move(restored)));
+                        const auto* local = tentative.native_symbolic_continuation<Raw>();
+                        auto restored = [&]() {
+                            if constexpr (mp)
+                                return PreparedSymbolicComposition::restore_stationary_physical_native<Raw>(
+                                    *local, state, *symbolic_initial, *stationary_preparation, stationary,
+                                    fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
+                                    nullptr, section_endpoint ? &fresh_physical->points.endpoint : nullptr);
+                            else
+                                return PreparedSymbolicComposition::restore_stationary_physical(
+                                    *local, state, *symbolic_initial, *stationary_preparation, stationary,
+                                    fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
+                                    controlled ? coordinated : nullptr,
+                                    section_endpoint ? &fresh_physical->points.endpoint : nullptr);
+                        }();
+                        physical = retain_native_symbolic_continuation<Raw>(
+                            std::make_shared<const Flow>(std::move(restored)));
                     } catch (const DomainException& failure) {
                         // Keep the common rejection and retry semantics, but
                         // retain the actual reason if the transaction fails.
@@ -1353,8 +1388,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                 factor_native_conditioned_endpoint<Raw>(seed, patch_factory, strategy));
             auto next = [&]() -> PreconditionedState {
                 if (symbolic_frame != nullptr) {
-                    return PreconditionedState(transition.centre(), transition.linear_map(),
-                        physical.symbolic_continuation()->evolve_model());
+                    return PreconditionedState(transition.native_centre<Raw>(), transition.native_linear_map<Raw>(),
+                        physical.native_symbolic_continuation<Raw>()->evolve_model());
                 }
                 return retain_native_interval_frame(carry_native_interval_endpoint_in_frame<Raw>(
                     physical.evolve_model(), state.normalised_mapping(),
@@ -1362,9 +1397,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             }();
             physical._affine_continuation = std::make_shared<const AffineContinuation>(
                 AffineContinuation{strategy, std::move(next)});
-            if (coordinated == nullptr && this->directional_continuation_enabled())
-                this->_attach_directional_continuation(request, physical,
-                    symbolic_initial ? &*symbolic_initial : nullptr);
+            if constexpr (!mp) {
+                if (coordinated == nullptr && this->directional_continuation_enabled())
+                    this->_attach_directional_continuation(request, physical,
+                        symbolic_initial ? &*symbolic_initial : nullptr);
+            }
             tentative = std::move(physical);
             return true;
         };
@@ -1381,7 +1418,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     }
     if constexpr (mp) {
         throw std::logic_error("Native MP affine step cannot use the legacy solver path");
-    }
+    } else {
     auto duration = coordinated != nullptr ? coordinated->attempt.dispatched_duration.value() : request.time_step();
     IntegrationDetail::CoordinatedNativeTrials trials(
         *this, coordinated, request.step_size_is_maximum(), StepSizeType(configuration.minimum_step.value()));
@@ -1546,6 +1583,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                 throw;
             }
         }
+    }
     }
 }
 

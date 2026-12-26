@@ -28,6 +28,7 @@
 #include "integration/symbolic_flow_step.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "native_parameter_step.hpp"
+#include "native_symbolic_flow.hpp"
 #include "numerical_producer.hpp"
 #include "step_orchestration.hpp"
 
@@ -329,13 +330,9 @@ ConditioningChart prepare_native_conditioning(
     if (mapping.precision() != clock->precision())
         throw std::logic_error("Native conditioning changed arithmetic precision");
     if (symbolic) {
-        if constexpr (std::is_same_v<Raw, FloatDP>) {
-            auto domain = symbolic_flow_domain(SymbolicTaylorState::from_taylor_function(
-                mapping, SymbolicRemainderPolicy(0u)));
-            return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
-        } else {
-            throw std::invalid_argument("Symbolic conditioning requires native DP Taylor maps");
-        }
+        auto domain = native_symbolic_flow_domain(
+            make_taylor_function_with_remainder(mapping, SymbolicRemainderPolicy(0u)));
+        return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
     }
     auto domain = cast_exact_box(UpperBoxType(mapping.range()));
     return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
