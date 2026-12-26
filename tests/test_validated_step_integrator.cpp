@@ -1052,6 +1052,55 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Explicit polymorphic arithmetic selection and native retuning.
+    Void test_explicit_native_precision_selection() {
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const ValidatedIntegrationRequest request(field, chart, suggest(StepSizeType(0.03125_x)));
+        TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        const IntegratorInterface& interface = solver;
+        const auto ordinary = interface.step_at_precision(request, IntegrationStepSelection(dp));
+        const auto ordinary_precision = ordinary.native_precision();
+        ARIADNE_TESTING_PROVE(std::holds_alternative<DoublePrecision>(ordinary_precision));
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP limit(0.125_x, precision), threshold(0x1p-15_x, precision);
+            const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
+                precision, 4u, GradedSweepMode::Threshold, threshold);
+            solver.set_native_mp_sweeper(sweeper);
+            const IntegrationStepSelection selection(limit);
+            const auto first = interface.step_at_precision(request, selection);
+            const auto actual = first.native_precision();
+            ARIADNE_TESTING_REQUIRE(std::holds_alternative<MultiplePrecision>(actual));
+            ARIADNE_TESTING_EXPECT_EQUAL(std::get<MultiplePrecision>(actual), precision);
+            const auto baseline = solver.native_local_accuracy_settings(limit);
+            ARIADNE_TESTING_REQUIRE(baseline.absolute_sweep_threshold);
+            ARIADNE_TESTING_EXPECT_EQUAL(*baseline.absolute_sweep_threshold, threshold);
+            const FloatMP tighter(0x1p-16_x, precision);
+            const auto trial = solver.with_native_local_accuracy(limit,
+                NativeMPLocalAccuracyProposal{limit, tighter, std::nullopt});
+            const auto tuned = trial.solver->native_local_accuracy_settings(trial.limit);
+            ARIADNE_TESTING_REQUIRE(tuned.absolute_sweep_threshold);
+            ARIADNE_TESTING_EXPECT_EQUAL(*tuned.absolute_sweep_threshold, tighter);
+            const auto unchanged = solver.native_local_accuracy_settings(limit);
+            ARIADNE_TESTING_REQUIRE(unchanged.absolute_sweep_threshold);
+            ARIADNE_TESTING_EXPECT_EQUAL(*unchanged.absolute_sweep_threshold, threshold);
+            const ValidatedIntegrationRequest next(field, first, suggest(StepSizeType(0.03125_x)));
+            const auto second = trial.solver->step_at_precision(next, IntegrationStepSelection(trial.limit));
+            const auto next_precision = second.native_precision();
+            ARIADNE_TESTING_EXPECT_EQUAL(std::get<MultiplePrecision>(next_precision), precision);
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                interface.step_at_precision(next, IntegrationStepSelection(FloatMP(0.125_x, other))));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, interface.step(next));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                solver.with_native_local_accuracy(limit,
+                    NativeMPLocalAccuracyProposal{FloatMP(0.125_x, other), std::nullopt, std::nullopt}));
+        }
+    }
+
     //! \brief Native field projection retains correlated cancellation in ordinary and timed fields.
     Void test_native_mp_directional_field_projection() {
         using B = FloatMPBounds;
@@ -3070,6 +3119,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_slab_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_mp_directional_slabs);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_native_mp_directional_field_projection);
+    ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_explicit_native_precision_selection);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_observable_rejections);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_continuation_box_only);
     ARIADNE_TESTING_ADD_TEST(TestValidatedStepIntegrator, test_directional_overlapping_slabs_in_common_step);

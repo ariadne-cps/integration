@@ -59,7 +59,13 @@ template<class Raw> struct TypedNativeParameterRestartPolicy;
 using NativeParameterRestartPolicy = TypedNativeParameterRestartPolicy<FloatDP>;
 struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
-template<class Raw> struct TypedNativeLocalAccuracyProposal;
+//! \brief Native trial settings; absent entries preserve the baseline.
+template<class Raw>
+struct TypedNativeLocalAccuracyProposal {
+    std::optional<Raw> step_maximum_error;
+    std::optional<Raw> absolute_sweep_threshold;
+    std::optional<Raw> ordinary_sweep_budget;
+};
 template<class Raw> struct TypedNativeCoordinatedAccuracyCandidate;
 template<class Raw>
 using PreparedAccuracyCandidate = std::conditional_t<std::is_same_v<Raw, FloatDP>,
@@ -96,6 +102,16 @@ struct LocalAccuracyProposal {
     std::optional<FloatDP> ordinary_sweep_budget;
 };
 
+using NativeMPLocalAccuracyProposal = IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatMP>;
+
+class IntegratorBase;
+
+//! \brief A private solver clone and its native effective tolerance.
+struct NativeMPLocalAccuracyTrial {
+    std::unique_ptr<IntegratorBase> solver;
+    FloatMP limit;
+};
+
 //! \brief Shared configuration for every native validated integrator.
 //! \details The factory represents validated function patches; it does not
 //! impose a particular numerical method or a single-patch result.
@@ -109,10 +125,11 @@ class IntegratorBase : public IntegratorInterface {
     IntegratorBase* clone() const override = 0;
     //! \brief Dispatch the configured continuation around the native numerical step.
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const final;
-    //! \brief Explicit native MP step using the configured MP patch factory.
-    //! \details The tolerance supplies the actual bit precision. During migration,
-    //! only ordinary interval equation steps are supported; unsupported policies
-    //! or producers throw rather than silently falling back to DP.
+    //! \brief Select DP or native MP on the same polymorphic solver interface.
+    ValidatedIntegrationStep step_at_precision(const ValidatedIntegrationRequest& request,
+        const IntegrationStepSelection& selection) const final;
+
+    //! \brief Compatibility shorthand for a native MP selection.
     ValidatedIntegrationStep step_native(const ValidatedIntegrationRequest& request, const FloatMP& native_limit) const;
 
     //! \brief Prepare a common carried chart and certify a step without an accuracy controller.
@@ -132,9 +149,8 @@ class IntegratorBase : public IntegratorInterface {
         const std::vector<TypedReconditioningAuxiliaryMap<FloatMP>>& auxiliary = {}) const;
 
     //! \brief Select how the remainder is carried by common equation steps.
-    //! \details Interval is the default. Symbolic continuation currently
-    //! requires native DP Taylor maps. It can be combined with affine
-    //! preconditioning for native equation conditioning.
+    //! \details Interval is the default. Symbolic continuation uses native
+    //! Taylor maps in the selected arithmetic and supports affine conditioning.
     using RemainderPolicy = std::variant<IntervalRemainderPolicy, SymbolicRemainderPolicy>;
     Void set_remainder_policy(RemainderPolicy policy) { _remainder_policy = policy; }
     RemainderPolicy remainder_policy() const { return _remainder_policy; }
@@ -198,6 +214,17 @@ class IntegratorBase : public IntegratorInterface {
     const ValidatedFunctionPatchFactory& function_factory() const override;
     //! \brief Install an externally supplied factory; native retuning is disabled.
     Void set_function_factory(const ValidatedFunctionPatchFactory& factory);
+
+    //! \brief Install the ordinary native MP Taylor factory with an explicit sweeper.
+    //! \details Does not implicitly change the arithmetic selected by step().
+    Void set_native_mp_sweeper(const Sweeper<FloatMP>& sweeper);
+
+    //! \brief Read the native baseline tolerance and sweep settings for MP.
+    NativeMPLocalAccuracyProposal native_local_accuracy_settings(const FloatMP& limit) const;
+
+    //! \brief Retune a private MP solver clone, without changing bit count or method.
+    NativeMPLocalAccuracyTrial with_native_local_accuracy(const FloatMP& limit,
+        const NativeMPLocalAccuracyProposal& proposal) const;
 
     //! \brief Native local accuracy settings, or no capability for this backend/factory.
     std::optional<LocalAccuracySettings> local_accuracy_settings() const;
@@ -395,6 +422,9 @@ class IntegratorBase : public IntegratorInterface {
 
     //! \brief Reject directional rows or inherited evidence in incompatible arithmetic.
     Void _validate_directional_request(const ValidatedIntegrationRequest&, const FloatMP* native_limit = nullptr) const;
+
+    //! \brief Check precision compatibility before any numerical generation.
+    Void _validate_step_precision(const ValidatedIntegrationRequest&, const FloatMP* native_limit = nullptr) const;
 
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,

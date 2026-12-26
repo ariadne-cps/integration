@@ -188,6 +188,9 @@ class ValidatedIntegrationStep {
     //! \brief Existing DP endpoint view (outward compatibility view for native MP).
     const UpperBoxType& evolve() const;
 
+    //! \brief Arithmetic of the authoritative numerical result (not its DP view).
+    IntegrationPrecision native_precision() const;
+
     //! \brief Access the retained numerical tube at its original precision.
     //! \details A mismatched scalar type is rejected, never converted.
     //! This does not select or change the precision of the step.

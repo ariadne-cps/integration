@@ -82,15 +82,6 @@ void validate_coordinated_accuracy_precision(
         throw std::invalid_argument("Coordinated local allowance and selected precision differ");
 }
 
-//! \brief Native trial settings; absent entries preserve the baseline.
-//! \details The tolerance and both sweep parameters use the actual arithmetic.
-//! This is a proposal, not a local flow certificate.
-template<class Raw>
-struct TypedNativeLocalAccuracyProposal {
-    std::optional<Raw> step_maximum_error;
-    std::optional<Raw> absolute_sweep_threshold;
-    std::optional<Raw> ordinary_sweep_budget;
-};
 
 //! \brief Validate proposal or baseline values before using them in arithmetic.
 template<class Raw>
@@ -127,10 +118,7 @@ TypedNativeLocalAccuracyProposal<FloatMP> native_mp_local_accuracy_baseline(
     const IntegratorBase& solver, const FloatMP& limit);
 
 //! \brief Own the producer-only clone and effective native acceptance tolerance.
-struct NativeMPProducerTrial {
-    std::unique_ptr<IntegratorBase> solver;
-    FloatMP limit;
-};
+using NativeMPProducerTrial = NativeMPLocalAccuracyTrial;
 
 //! \brief Preserve the original solver and all prepared carried operands.
 //! \details Reject unrecognized factories rather than replacing their semantics.

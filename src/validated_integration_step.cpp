@@ -9,8 +9,20 @@
  */
 
 #include "integration/validated_integration_step.hpp"
+#include "function/taylor_function.hpp"
 
 namespace Ariadne {
+
+IntegrationPrecision ValidatedIntegrationStep::native_precision() const {
+    if (!_native_mp_bounds) return dp;
+    // The map retains its bit count even for an empty range.
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelMP;
+    if (_evolve_model) {
+        if (const auto* native = dynamic_cast<const Native*>(_evolve_model->raw_pointer()))
+            return native->precision();
+    }
+    throw std::logic_error("Native MP step has no authoritative precision");
+}
 
 namespace {
 

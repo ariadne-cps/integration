@@ -90,6 +90,11 @@ Void IntegratorBase::set_function_factory(const ValidatedFunctionPatchFactory& f
     this->_native_taylor_factory = false;
 }
 
+Void IntegratorBase::set_native_mp_sweeper(const Sweeper<FloatMP>& sweeper) {
+    this->set_function_factory(ValidatedFunctionPatchFactory(
+        new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper)));
+}
+
 Void IntegratorBase::_set_native_taylor_factory(const Sweeper<FloatDP>& sweeper) {
     this->_function_factory = ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(sweeper));
     this->_native_taylor_factory = true;
@@ -167,13 +172,23 @@ NativeMPProducerTrial retune_native_mp_producer(const IntegratorBase& solver,
     NativeMPProducerTrial trial{nullptr, proposal.step_maximum_error.value_or(limit)};
     if (sweeper) {
         trial.solver.reset(solver.clone());
-        trial.solver->set_function_factory(ValidatedFunctionPatchFactory(
-            new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(*sweeper)));
+        trial.solver->set_native_mp_sweeper(*sweeper);
     }
     return trial;
 }
 
 } // namespace IntegrationDetail
+
+NativeMPLocalAccuracyProposal IntegratorBase::native_local_accuracy_settings(const FloatMP& limit) const {
+    return IntegrationDetail::native_mp_local_accuracy_baseline(*this, limit);
+}
+
+NativeMPLocalAccuracyTrial IntegratorBase::with_native_local_accuracy(
+    const FloatMP& limit, const NativeMPLocalAccuracyProposal& proposal) const {
+    auto trial = IntegrationDetail::retune_native_mp_producer(*this, limit, proposal);
+    if (!trial.solver) trial.solver.reset(this->clone());
+    return trial;
+}
 
 const ValidatedFunctionPatchFactory&
     IntegratorBase::function_factory() const {
@@ -286,9 +301,59 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
     return this->_dispatch_step(request, nullptr);
 }
 
+ValidatedIntegrationStep IntegratorBase::step_at_precision(
+    const ValidatedIntegrationRequest& request, const IntegrationStepSelection& selection) const {
+    return this->_dispatch_step(request, nullptr, selection.native_mp_limit());
+}
+
 ValidatedIntegrationStep IntegratorBase::step_native(
     const ValidatedIntegrationRequest& request, const FloatMP& native_limit) const {
-    return this->_dispatch_step(request, nullptr, &native_limit);
+    return this->step_at_precision(request, IntegrationStepSelection(native_limit));
+}
+
+Void IntegratorBase::_validate_step_precision(
+    const ValidatedIntegrationRequest& request, const FloatMP* native_limit) const {
+    this->_validate_directional_request(request, native_limit);
+    using MPFactory = ScaledFunctionPatchFactory<ValidatedTaylorModelMP>;
+    using DPFactory = ScaledFunctionPatchFactory<ValidatedTaylorModelDP>;
+    using MPVector = ValidatedVectorMultivariateTaylorFunctionModelMP;
+    using MPScalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+    const auto& interface = static_cast<const ValidatedFunctionPatchFactory::Interface&>(this->function_factory());
+    const auto* mp_factory = dynamic_cast<const MPFactory*>(&interface);
+    const auto* dp_factory = dynamic_cast<const DPFactory*>(&interface);
+    if (native_limit == nullptr) {
+        if (mp_factory != nullptr ||
+            (request.has_initial_mapping() && dynamic_cast<const MPVector*>(request.initial_mapping().raw_pointer()) != nullptr) ||
+            request.native_symbolic_initial_mapping<FloatMP>() != nullptr ||
+            (request._affine_continuation && request._affine_continuation->state.uses_native_mp()) ||
+            (request.has_external_conditioning() &&
+             (dynamic_cast<const MPScalar*>(request.initial_clock().raw_pointer()) != nullptr ||
+              dynamic_cast<const MPVector*>(request.parameter_mapping().raw_pointer()) != nullptr)))
+            throw std::invalid_argument("Native MP operands require explicit MP arithmetic");
+        return;
+    }
+    const auto precision = native_limit->precision();
+    if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, precision)))
+        throw std::invalid_argument("Native MP step requires a finite positive tolerance");
+    if (dp_factory != nullptr || (mp_factory != nullptr && mp_factory->properties().precision() != precision))
+        throw std::invalid_argument("Native MP factory and selected arithmetic differ");
+    const auto require_vector = [&](const ValidatedVectorMultivariateFunctionPatch& map) {
+        const auto* native = dynamic_cast<const MPVector*>(map.raw_pointer());
+        if (native == nullptr || native->precision() != precision)
+            throw std::invalid_argument("Native MP vector map and selected arithmetic differ");
+    };
+    if (request.has_initial_mapping()) require_vector(request.initial_mapping());
+    if (const auto* state = request.native_symbolic_initial_mapping<FloatMP>())
+        if (state->precision() != precision)
+            throw std::invalid_argument("Native MP symbolic state and selected arithmetic differ");
+    if (request.has_external_conditioning()) {
+        require_vector(request.parameter_mapping());
+        const auto* clock = dynamic_cast<const MPScalar*>(request.initial_clock().raw_pointer());
+        if (clock == nullptr || clock->precision() != precision)
+            throw std::invalid_argument("Native MP clock and selected arithmetic differ");
+    }
+    if (request._affine_continuation && request._affine_continuation->state.uses_native_mp())
+        require_vector(request._affine_continuation->state.normalised_mapping());
 }
 
 ValidatedIntegrationStep IntegratorBase::_dispatch_step(
@@ -298,7 +363,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* native_coordinated) const {
     if (native_coordinated != nullptr && native_limit == nullptr)
         throw std::invalid_argument("Native MP controller requires a native numerical tolerance");
-    this->_validate_directional_request(source, native_limit);
+    this->_validate_step_precision(source, native_limit);
     const auto* native_symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     if (native_limit == nullptr && source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
         throw std::invalid_argument("Native MP symbolic state requires native MP dispatch");

@@ -1461,7 +1461,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         throw std::invalid_argument("Native MP coordinated symbolic dispatch is not implemented");
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
-    integrator._validate_directional_request(request);
+    integrator._validate_step_precision(request);
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool affine = integrator._affine_configuration.has_value();
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
@@ -1640,13 +1640,13 @@ IntegratorBase::PreparedReconditionedRequest<Raw> IntegratorBase::_prepare_recon
     const auto precision = reconditioning.configuration().maximum_spacial_error.precision();
     if constexpr (mp) {
         const FloatMP& limit = reconditioning.configuration().maximum_spacial_error;
-        this->_validate_directional_request(request, &limit);
+        this->_validate_step_precision(request, &limit);
         if (request.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
             (request._affine_continuation && !request._affine_continuation->state.uses_native_mp()) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)
             throw std::invalid_argument("Native MP reconditioning requires supported equation policies");
     } else {
-        this->_validate_directional_request(request);
+        this->_validate_step_precision(request);
         if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
             throw std::invalid_argument("Native MP symbolic reconditioning requires native MP dispatch");
     }

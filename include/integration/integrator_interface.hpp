@@ -38,6 +38,7 @@
 #include "function/declarations.hpp"
 #include "geometry/declarations.hpp"
 #include "numeric/declarations.hpp"
+#include "integration/integration_precision.hpp"
 
 namespace Ariadne {
 
@@ -102,6 +103,12 @@ class IntegratorInterface {
 
     //! \brief Compute the certified numerical step, with its native reach and endpoint.
     virtual ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const = 0;
+
+    //! \brief Explicit per-transaction arithmetic through the polymorphic interface.
+    //! \details Legacy external implementations retain DP support; MP is never
+    //! silently dispatched to the legacy step.
+    virtual ValidatedIntegrationStep step_at_precision(const ValidatedIntegrationRequest& request,
+        const IntegrationStepSelection& selection) const;
 
     //! \brief Factory for validated function patches used by clients of the solver.
     virtual const ValidatedFunctionPatchFactory& function_factory() const = 0;
