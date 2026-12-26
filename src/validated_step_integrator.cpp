@@ -331,7 +331,7 @@ ConditioningChart prepare_native_conditioning(
     if (mapping.precision() != clock->precision())
         throw std::logic_error("Native conditioning changed arithmetic precision");
     if (symbolic) {
-        auto domain = native_symbolic_flow_domain(
+        auto domain = IntegrationDetail::native_symbolic_flow_domain(
             make_taylor_function_with_remainder(mapping, SymbolicRemainderPolicy(0u)));
         return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
     }

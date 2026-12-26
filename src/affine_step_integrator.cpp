@@ -1164,7 +1164,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             : ValidatedIntegrationRequest(transformed, numerical_domain, suggest(request.time_step()), start);
         numerical._maximum_step = request.step_size_is_maximum();
         numerical.validate();
-        const auto* symbolic_frame = state.native_symbolic_mapping<Raw>();
+        const auto* symbolic_frame = state.template native_symbolic_mapping<Raw>();
         const auto* graded = dynamic_cast<const GradedTaylorSeriesIntegrator*>(this);
         std::shared_ptr<const AffineNumericalContext> affine;
         if constexpr (!mp) {
@@ -1398,8 +1398,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                 factor_native_conditioned_endpoint<Raw>(seed, patch_factory, strategy));
             auto next = [&]() -> PreconditionedState {
                 if (symbolic_frame != nullptr) {
-                    return PreconditionedState(transition.native_centre<Raw>(), transition.native_linear_map<Raw>(),
-                        physical.native_symbolic_continuation<Raw>()->evolve_model());
+                    return PreconditionedState(transition.template native_centre<Raw>(), transition.template native_linear_map<Raw>(),
+                        physical.template native_symbolic_continuation<Raw>()->evolve_model());
                 }
                 return retain_native_interval_frame(carry_native_interval_endpoint_in_frame<Raw>(
                     physical.evolve_model(), state.normalised_mapping(),
