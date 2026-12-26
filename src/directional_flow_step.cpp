@@ -175,7 +175,7 @@ std::optional<DirectionalProof> certify_inclusion_direction(
         if (data) {
             const ValidatedVectorMultivariateFunction field = data->field;
             const auto arguments = conditioning != nullptr
-                                     ? IntegrationDetail::conditioned_directional_arguments(field, cast_exact_box(box), start, end,
+                                     ? IntegrationDetail::conditioned_directional_arguments<FloatDP>(field, cast_exact_box(box), start, end,
                                                                                             *conditioning, sweeper, data->inputs)
                                      : VectorPatch::identity(structured_arguments(box, start, end), sweeper);
             return cast_singleton(IntegrationDetail::coefficient_matrix_product(
@@ -270,7 +270,7 @@ Void IntegratorBase::_attach_directional_continuation(
                     }
                     const auto physical = cast_exact_box(result.reach());
                     const auto arguments = native_conditioning != nullptr
-                                             ? cast_exact_box(UpperBoxType(IntegrationDetail::conditioned_directional_arguments(
+                                             ? cast_exact_box(UpperBoxType(IntegrationDetail::conditioned_directional_arguments<FloatDP>(
                                                                                *field, physical, result.initial_time(), result.final_time(),
                                                                                *native_conditioning, TrivialSweeper<FloatDP>(dp))
                                                                                .range()))
