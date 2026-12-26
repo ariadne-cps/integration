@@ -9342,11 +9342,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             // For a stationary ODE the small quadratic perturbation is
             // bounded by small everywhere on the reference rectangle.
             const TypedNativeParameterErrorEnvelope<FloatMP> correction{{{small, zero}}, {small, zero}};
-            const auto maps = PreparedSymbolicComposition::assemble_native<FloatMP>(points, correction,
+            auto maps = PreparedSymbolicComposition::assemble_native<FloatMP>(points, correction,
                 previous, nullptr, start, h, 2u, false, ExactBoxType(0u), start,
                 TypedNativeParameterOutputCompression<FloatMP>{threshold, limit});
-            const auto original = materialize_native_step_maps(h, maps);
             const auto fresh = maps.fresh;
+            const auto original = materialize_native_step_maps(h, maps);
             const ValidatedIntegrationRequest numerical(field, native_symbolic_flow_domain(previous),
                 suggest(h), start);
             auto compressed = compressed_native_output_maps(original, *fresh, numerical, &previous, nullptr);
