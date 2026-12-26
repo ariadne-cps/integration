@@ -171,12 +171,14 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                         TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 1u, true, std::nullopt, true}};
                     CoordinatedIntegrationControllerMP controller(settings, limit);
                     const auto first = controller.step(solver, ValidatedIntegrationRequest(field, chart, suggest(cap)));
-                    ARIADNE_TESTING_PROVE(controller.last_attempt_summary().accepted);
+                    const auto first_report = controller.last_attempt_summary();
+                    ARIADNE_TESTING_PROVE(first_report.accepted);
                     const auto history = controller.propose_maximum_duration(maximum);
                     const auto denied = controller.step_reconditioned(solver, request, blocked, {true}, auxiliary);
                     ARIADNE_TESTING_PROVE(denied.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
                     ARIADNE_TESTING_PROVE(!denied.step && denied.auxiliary.empty());
-                    ARIADNE_TESTING_PROVE(!controller.last_attempt_summary().accepted);
+                    const auto denied_report = controller.last_attempt_summary();
+                    ARIADNE_TESTING_PROVE(!denied_report.accepted);
                     ARIADNE_TESTING_EXPECT_EQUAL(controller.propose_maximum_duration(maximum), history);
                     ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
                         controller.step_reconditioned(solver, request, wrong, {true}, auxiliary));
