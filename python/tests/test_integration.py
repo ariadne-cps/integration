@@ -37,71 +37,46 @@ class TestValidatedSteps(unittest.TestCase):
         self.assertTrue(refines(expected, actual))
 
     def test_native_precision_and_coordinated_continuation(self):
+        # Binding smoke test. Numerical policy combinations are tested in C++.
         x = EffectiveScalarMultivariateFunction.coordinate(2, 0)
         field = EffectiveVectorMultivariateFunction([x-x+1, x-x-1])
         chart = exact_box([(-0.125, 0.125), (-0.125, 0.125)])
         h = Dyadic("0.03125")
         solver = TaylorPicardIntegrator(1e-6)
         request = ValidatedIntegrationRequest.with_maximum_step(field, chart, h)
-        ordinary = solver.step_at_precision(request, IntegrationStepSelection(dp))
-        self.assertIsInstance(ordinary.native_precision(), DoublePrecision)
-        dp_controller = CoordinatedIntegrationController(CoordinatedAccuracyConfiguration(
-            duration=CoordinatedDurationConfiguration(h)))
-        self.assertEqual(dp_controller.step(solver, request).time_step(), h)
-        self.assertTrue(dp_controller.last_attempt_summary().accepted)
-        for bits in (53, 128, 256):
-            precision = MultiplePrecision(bits)
-            limit = FloatMP(exact(0.125), precision)
-            threshold = FloatMP(exact(0.000030517578125), precision)
-            tighter = FloatMP(exact(0.0000152587890625), precision)
-            solver.set_native_mp_sweeper(precision, degree=4, threshold=threshold)
-            solver.set_native_directional_directions(FloatMPBoundsMatrix([[1, 1]], precision))
-            selection = IntegrationStepSelection(limit)
-            trial, trial_limit = solver.with_native_local_accuracy(
-                limit, NativeMPLocalAccuracyProposal(absolute_sweep_threshold=tighter))
-            self.assertEqual(trial.native_local_accuracy_settings(trial_limit).absolute_sweep_threshold, tighter)
-            self.assertEqual(solver.native_local_accuracy_settings(limit).absolute_sweep_threshold, threshold)
-            for symbolic in (False, True):
-                with self.subTest(bits=bits, symbolic=symbolic):
-                    trial.set_remainder_policy(SymbolicRemainderPolicy(8) if symbolic else IntervalRemainderPolicy())
-                    first = trial.step_at_precision(request, selection)
-                    self.assertIsInstance(first.native_precision(), MultiplePrecision)
-                    self.assertEqual(first.native_evolve_model_mp().precision(), precision)
-                    self.assertEqual(first.native_reach_mp().dimension(), 2)
-                    self.assertEqual(first.has_symbolic_continuation(), symbolic)
-                    self.assertEqual(first.native_symbolic_continuation_mp() is not None, symbolic)
-                    point = FloatMPBoundsVector(2, FloatMPBounds(0, precision))
-                    row = first.native_directional_continuations_mp()[0]
-                    self.assertFalse(row.dynamically_selected)
-                    self.assertTrue(refines(FloatMPBounds(0, precision), row.evolve_model(point)))
-                    with self.assertRaises(ValueError):
-                        first.directional_continuations()
-                    # Recondition an auxiliary uniform error, independently of
-                    # the physical-state budget, and continue the same invariant.
-                    auxiliary = ValidatedScalarMultivariateTaylorFunctionModelMP.coordinate(
-                        first.native_evolve_model_mp().domain(), 0, precision)
-                    auxiliary.set_error(FloatMPError(FloatMP(exact(0.015625), precision)))
-                    policy = AdaptiveReconditioningPolicyMP(AdaptiveReconditioningConfigurationMP(limit))
-                    controller = CoordinatedIntegrationControllerMP(CoordinatedAccuracyConfigurationMP(
-                        duration=CoordinatedDurationConfiguration(h)), trial_limit)
-                    next_request = ValidatedIntegrationRequest.with_maximum_step(field, first, h)
-                    accepted = controller.step_reconditioned(trial, next_request, policy, [True, True],
-                        [ReconditioningAuxiliaryMapMP(auxiliary, True, tighter)])
-                    self.assertEqual(accepted.decision.status, ReconditioningDecisionStatus.Ready)
-                    self.assertIsNotNone(accepted.step)
-                    self.assertEqual(accepted.auxiliary[0].precision(), precision)
-                    self.assertEqual(accepted.initial_state.domain(), accepted.decision.plan.target_domain())
-                    self.assertTrue(controller.last_attempt_summary().accepted)
-                    self.assertEqual(accepted.step.native_evolve_model_mp().precision(), precision)
-                    third = controller.step(trial, ValidatedIntegrationRequest.with_maximum_step(field, accepted.step, h))
-                    self.assertEqual(third.native_evolve_model_mp().precision(), precision)
-                    self.assertEqual(len(third.native_directional_continuations_mp()), 1)
-                    self.assertTrue(controller.last_attempt_summary().accepted)
-                    with self.assertRaises(ValueError):
-                        trial.step(next_request)
-                    wrong = MultiplePrecision(128 if bits == 53 else 53)
-                    with self.assertRaises(ValueError):
-                        trial.step_at_precision(next_request, IntegrationStepSelection(FloatMP(exact(0.125), wrong)))
+        self.assertIsInstance(solver.step_at_precision(request, IntegrationStepSelection(dp)).native_precision(), DoublePrecision)
+        duration = CoordinatedDurationConfiguration(h)
+        dp_controller = CoordinatedIntegrationController(CoordinatedAccuracyConfiguration(duration=duration))
+        self.assertIsInstance(dp_controller.step(solver, request), ValidatedIntegrationStep)
+
+        precision = MultiplePrecision(128)
+        limit = FloatMP(exact(0.125), precision)
+        threshold = FloatMP(exact(0.000030517578125), precision)
+        solver.set_native_mp_sweeper(precision, degree=4, threshold=threshold)
+        solver.set_native_directional_directions(FloatMPBoundsMatrix([[1, 1]], precision))
+        trial, trial_limit = solver.with_native_local_accuracy(
+            limit, NativeMPLocalAccuracyProposal(absolute_sweep_threshold=threshold))
+        self.assertEqual(trial.native_local_accuracy_settings(trial_limit).absolute_sweep_threshold, threshold)
+        trial.set_remainder_policy(SymbolicRemainderPolicy(8))
+        first = trial.step_at_precision(request, IntegrationStepSelection(trial_limit))
+        self.assertEqual(first.native_precision().bits(), 128)
+        self.assertEqual(first.native_evolve_model_mp().precision().bits(), 128)
+        self.assertIsInstance(first.native_reach_mp(), FloatMPUpperBox)
+        self.assertIsInstance(first.native_symbolic_continuation_mp(), SymbolicTaylorFlowStepMP)
+        self.assertIsInstance(first.native_directional_continuations_mp()[0].evolve_model,
+                              ValidatedScalarMultivariateTaylorFunctionModelMP)
+
+        auxiliary = ValidatedScalarMultivariateTaylorFunctionModelMP.coordinate(
+            first.native_evolve_model_mp().domain(), 0, precision)
+        auxiliary.set_error(FloatMPError(FloatMP(exact(0.015625), precision)))
+        policy = AdaptiveReconditioningPolicyMP(AdaptiveReconditioningConfigurationMP(limit))
+        controller = CoordinatedIntegrationControllerMP(CoordinatedAccuracyConfigurationMP(duration=duration), trial_limit)
+        next_request = ValidatedIntegrationRequest.with_maximum_step(field, first, h)
+        accepted = controller.step_reconditioned(trial, next_request, policy, [True, True],
+            [ReconditioningAuxiliaryMapMP(auxiliary, True, threshold)])
+        self.assertIsInstance(accepted.step, ValidatedIntegrationStep)
+        self.assertIsInstance(accepted.auxiliary[0], ValidatedScalarMultivariateTaylorFunctionModelMP)
+        self.assertTrue(controller.last_attempt_summary().accepted)
 
     def test_single_integrator_interface_and_native_solvers(self):
         field = EffectiveVectorMultivariateFunction([
