@@ -209,6 +209,73 @@ ValidatedIntegrationStep materialize_native_step_maps(
     return step;
 }
 
+//! \brief Check the completed maps against a hard state constraint.
+//! \details If global bounds fail, bound the same maps on the certified
+//! partition, retaining all unmatched independent axes and full slab time.
+template<class Raw>
+bool completed_native_maps_fit_constraint(ValidatedIntegrationStep& step,
+    const ValidatedIntegrationRequest& numerical, bool check_constraint = true) {
+    using NativeBox = Box<Interval<UpperBound<Raw>>>;
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const auto& reach = step.template native_reach<Raw>();
+    const auto& endpoint = step.template native_evolve<Raw>();
+    if (reach.dimension() == 0u || endpoint.dimension() != reach.dimension())
+        throw std::logic_error("Invalid native completion range dimension");
+    const auto precision = reach[0u].lower_bound().raw().precision();
+    if (native_compression_box_fits<Raw>(reach, precision, numerical, check_constraint) &&
+        native_compression_box_fits<Raw>(endpoint, precision, numerical, check_constraint))
+        return true;
+    if (!check_constraint || !step.parameter_partition() || !step.has_evolve_model() ||
+        !step.has_reach_models())
+        return false;
+    const auto& partition = *step.parameter_partition();
+    const auto leaves = partition.subdomains();
+    const auto merge = [](std::optional<NativeBox>& total, const NativeBox& box) {
+        if (!total) total = box;
+        else for (SizeType i = 0u; i != box.dimension(); ++i)
+            (*total)[i] = hull((*total)[i], box[i]);
+    };
+    const auto certify = [&](const ValidatedVectorMultivariateFunctionPatch& patch,
+                             std::optional<SizeType> time, std::optional<NativeBox>& total) {
+        const auto domain = patch.domain();
+        SizeType prefix = 0u;
+        for (SizeType j = 0u; j != domain.dimension() && prefix != partition.domain().dimension(); ++j) {
+            if (time && j == *time) continue;
+            if (!definitely(domain[j] == partition.domain()[prefix])) break;
+            ++prefix;
+        }
+        for (const auto& leaf : leaves) {
+            auto subdomain = domain;
+            SizeType parameter = 0u;
+            for (SizeType j = 0u; j != domain.dimension() && parameter != prefix; ++j) {
+                if (time && j == *time) continue;
+                subdomain[j] = leaf[parameter++];
+            }
+            const auto box = [&]() -> NativeBox {
+                if constexpr (std::is_same_v<Raw, FloatDP>) {
+                    return UpperBoxType(patch.range(subdomain, BoundingMethod::Bernstein, 0u));
+                } else {
+                    const auto* native = dynamic_cast<const Model*>(patch.raw_pointer());
+                    if (native == nullptr || native->precision() != precision)
+                        throw std::logic_error("Incompatible native completion range map");
+                    return native->range(subdomain, BoundingMethod::Bernstein, 0u);
+                }
+            }();
+            if (!native_compression_box_fits<Raw>(box, precision, numerical)) return false;
+            merge(total, box);
+        }
+        return true;
+    };
+    std::optional<NativeBox> certified_reach, certified_endpoint;
+    if (!certify(step.evolve_model(), std::nullopt, certified_endpoint)) return false;
+    for (const auto& slab : step.reach_models())
+        if (!certify(slab, step.reach_time_index(), certified_reach)) return false;
+    if (!certified_reach || !certified_endpoint) return false;
+    TypedNativeParameterStepMaps<Raw>::retain_certified_bounds(step,
+        std::move(*certified_reach), std::move(*certified_endpoint));
+    return true;
+}
+
 //! \brief Try an optional output representation inside the same completion.
 //! \details Both precisions share the trial, range gate and fallback. The
 //! caller supplies only attempt-local bookkeeping (including the partition)
@@ -235,10 +302,7 @@ bool complete_with_optional_native_compression(ValidatedIntegrationStep& tentati
                 attempted = true;
                 prepare(compressed, *compressed_fresh);
                 if (complete(compressed, compressed_fresh.get()) &&
-                    native_compression_box_fits<Raw>(compressed.template native_reach<Raw>(),
-                        precision, numerical, check_constraint) &&
-                    native_compression_box_fits<Raw>(compressed.template native_evolve<Raw>(),
-                        precision, numerical, check_constraint)) {
+                    completed_native_maps_fit_constraint<Raw>(compressed, numerical, check_constraint)) {
                     tentative = std::move(compressed);
                     return true;
                 }
@@ -255,13 +319,7 @@ bool complete_with_optional_native_compression(ValidatedIntegrationStep& tentati
     // The original representation must satisfy the same hard physical
     // constraint as the optional compressed representation. Certification
     // of a numerical point does not alone imply this after composition.
-    const auto& reach = tentative.template native_reach<Raw>();
-    const auto& endpoint = tentative.template native_evolve<Raw>();
-    if (reach.dimension() == 0u || endpoint.dimension() != reach.dimension())
-        throw std::logic_error("Invalid native completion range dimension");
-    const auto precision = reach[0u].lower_bound().raw().precision();
-    return native_compression_box_fits<Raw>(reach, precision, numerical) &&
-           native_compression_box_fits<Raw>(endpoint, precision, numerical);
+    return completed_native_maps_fit_constraint<Raw>(tentative, numerical);
 }
 
 //! \brief Assemble the covering proof through one method-independent boundary.

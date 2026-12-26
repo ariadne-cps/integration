@@ -669,10 +669,34 @@ Vector<Bool> IntegrationDetail::native_stationary_physical_components(
             Dyadic(trailing[i].upper_bound()), precision));
     const auto values = field(arguments);
     const Raw zero(0u, precision);
-    for (SizeType i = 0u; i != n; ++i) {
-        if (values[i].precision() != precision)
+    const auto exact_zero = [&](const B& value) {
+        if (value.precision() != precision)
             throw std::logic_error("Stationary physical evaluation changed precision");
-        stationary[i] = values[i].lower_raw() == zero && values[i].upper_raw() == zero;
+        return value.lower_raw() == zero && value.upper_raw() == zero;
+    };
+    for (SizeType i = 0u; i != n; ++i)
+        stationary[i] = exact_zero(values[i]);
+
+    // Interval evaluation can lose an exact cancellation (e.g. x-x).
+    // An exact zero at an anchor and a certified zero derivative on the
+    // entire convex state/time/parameter box prove a stationary row.
+    bool ambiguous = false;
+    for (SizeType i = 0u; i != n; ++i)
+        if (!stationary[i] && values[i].lower_raw() <= zero && values[i].upper_raw() >= zero)
+            ambiguous = true;
+    if (ambiguous) {
+        Vector<B> anchor(n + extra, precision);
+        for (SizeType j = 0u; j != arguments.size(); ++j)
+            anchor.set(j, B(arguments[j].lower_raw()));
+        const auto anchor_values = field(anchor);
+        const auto derivative = field.differential(arguments, 1u);
+        for (SizeType i = 0u; i != n; ++i) {
+            if (stationary[i] || !exact_zero(anchor_values[i])) continue;
+            bool constant = true;
+            for (SizeType j = 0u; j != arguments.size(); ++j)
+                if (!exact_zero(derivative[i].gradient()[j])) { constant = false; break; }
+            stationary[i] = constant;
+        }
     }
     return stationary;
 }

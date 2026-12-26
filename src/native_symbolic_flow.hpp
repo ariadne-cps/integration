@@ -108,12 +108,14 @@ std::vector<State> native_symbolic_reach_sections(
     if (absolute_time < initial_time || absolute_time > initial_time + duration)
         throw std::out_of_range("Symbolic reach section time lies outside the certified step");
     const StepSizeType model_time = absolute_time - reach_time_offset;
-    const IntervalDomainType point(model_time, model_time);
+    // Compare exact dyadics, without converting the instant to the DP chart.
+    const Dyadic instant(model_time);
     std::vector<State> sections;
     for (const auto& model: reaches) {
         if (time_index >= model.argument_size())
             throw std::invalid_argument("Invalid symbolic reach time index");
-        if (definitely(subset(point, model.domain()[time_index]))) {
+        const auto domain = model.domain()[time_index];
+        if (Dyadic(domain.lower_bound()) <= instant && instant <= Dyadic(domain.upper_bound())) {
             sections.push_back(partial_evaluate(model, time_index, B(model_time, model.precision())));
             if (first_only) break;
         }

@@ -147,7 +147,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             request.has_bounding_box() ? std::optional<UpperBoxType>(request.bounding_box()) : std::nullopt,
             request.affine_context(), request.certified_physical_bound(initial),
             request.has_native_mp_bounding_box()
-                ? std::optional<Vector<FloatMPBounds>>(request.native_mp_bounding_box()) : std::nullopt};
+                ? std::optional<Vector<FloatMPBounds>>(request.native_mp_bounding_box()) : std::nullopt,
+            (request.has_bounding_box() || request.has_native_mp_bounding_box()) &&
+                !request.has_state_bound_constraint()};
         try {
             auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
             if (!native) return std::nullopt;

@@ -483,14 +483,22 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
             return std::nullopt;
         if constexpr (std::is_same_v<Raw, FloatDP>) {
             if (chart.supplied_bound) {
-                if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(lower) &&
-                      Dyadic(upper) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
+                const auto check_lower = chart.supplied_bound_is_existence_evidence
+                    ? native_initial[i].lower_bound().raw() : lower;
+                const auto check_upper = chart.supplied_bound_is_existence_evidence
+                    ? native_initial[i].upper_bound().raw() : upper;
+                if (!(Dyadic((*chart.supplied_bound)[i].lower_bound().raw()) <= Dyadic(check_lower) &&
+                      Dyadic(check_upper) <= Dyadic((*chart.supplied_bound)[i].upper_bound().raw())))
                     return std::nullopt;
             }
         }
     }
     if constexpr (std::is_same_v<Raw, FloatMP>) {
-        if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(solution_box)))
+        // A certified internal existence tube is a seed, not a hard
+        // constraint on the auxiliary invariant enclosure. The subsequent
+        // self-inclusion/defect proof remains mandatory on that enclosure.
+        const auto& checked = chart.supplied_bound_is_existence_evidence ? native_initial : solution_box;
+        if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(checked)))
             return std::nullopt;
     }
     auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,

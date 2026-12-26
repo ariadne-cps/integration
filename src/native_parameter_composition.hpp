@@ -108,6 +108,15 @@ struct TypedNativeParameterStepMaps {
     std::shared_ptr<const TypedSymbolicTaylorFlowStep<Raw>> symbolic = nullptr;
     std::shared_ptr<const TypedNativeParameterFreshEvidence<Raw>> fresh = nullptr;
 
+    //! \brief Retain independently certified full-cover bounds of completed maps.
+    static void retain_certified_bounds(ValidatedIntegrationStep& step,
+        Box<Interval<UpperBound<Raw>>> tube, Box<Interval<UpperBound<Raw>>> endpoint) {
+        step._reach = UpperBoxType(tube);
+        step._evolve = UpperBoxType(endpoint);
+        if constexpr (std::is_same_v<Raw, FloatMP>)
+            step._native_mp_bounds.emplace(std::move(tube), std::move(endpoint));
+    }
+
     //! \brief Retain the authoritative MP enclosures after common materialization.
     void retain_native_bounds(ValidatedIntegrationStep& step,
         std::pair<FloatMPUpperBox, FloatMPUpperBox> bounds) const

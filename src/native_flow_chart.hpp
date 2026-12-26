@@ -56,6 +56,8 @@ struct SeriesFlowChart {
     // Native MP admissible tube; mutually exclusive with the legacy DP tube.
     // This is numerical evidence, not a change to the DP function domain.
     std::optional<Vector<FloatMPBounds>> supplied_mp_bound = std::nullopt;
+    // Internal certified existence tubes are not user hard constraints.
+    bool supplied_bound_is_existence_evidence = false;
 };
 
 //! \brief Read a supplied MP tube, or embed the legacy DP tube outward.
