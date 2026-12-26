@@ -216,6 +216,147 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief Recondition correlated native start maps and continue on the replacement chart.
+    void test_native_mp_correlated_reconditioning() {
+        using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
+        using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.03125_x);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + parameter});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP limit(0.125_x, precision), radius(0.015625_x, precision),
+                threshold(0.0078125_x, precision);
+            const B zero(0u, precision), one(1u, precision), two(2u, precision), three(3u, precision);
+            const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
+                precision, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, precision));
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            solver.set_function_factory(factory);
+            const auto coordinate = Scalar::coordinate(chart, 0u, sweeper);
+            auto state = coordinate;
+            auto clock = coordinate + two;
+            auto fixed = -coordinate + one;
+            state.model().set_error(FloatMPError(radius));
+            clock.model().set_error(FloatMPError(radius));
+            fixed.model().set_error(FloatMPError(radius));
+            const Patch physical({state}), parameters({fixed});
+            const ValidatedScalarMultivariateFunctionPatch clock_map(clock);
+            const ValidatedVectorMultivariateFunctionPatch parameter_map(parameters);
+            const auto request = ValidatedIntegrationRequest::with_conditioning(
+                field, ValidatedVectorMultivariateFunctionPatch(physical), clock_map, parameter_map, suggest(h));
+            const TypedAdaptiveReconditioningPolicy<FloatMP> enabled({threshold});
+            const TypedAdaptiveReconditioningPolicy<FloatMP> blocked({threshold, 1u});
+            const TypedAdaptiveReconditioningPolicy<FloatMP> disabled({threshold, std::nullopt, false});
+            const auto other = MultiplePrecision(precision.bits()==53u ? 128_bits : 53_bits);
+            const auto wrong = Scalar::coordinate(chart, 0u, TrivialSweeper<FloatMP>(other));
+            for (bool symbolic : {false, true}) {
+                if (symbolic) solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
+                else solver.set_remainder_policy(IntervalRemainderPolicy{});
+                for (const auto strategy : {std::optional<AffinePreconditioningStrategy>{},
+                                            std::optional{AffinePreconditioningStrategy::TRANSLATE},
+                                            std::optional{AffinePreconditioningStrategy::QR}}) {
+                    if (strategy) solver.set_affine_preconditioning(*strategy, ExactDouble(0.03125));
+                    else solver.clear_affine_preconditioning();
+                    TypedCoordinatedAccuracyConfiguration<FloatMP> settings{
+                        {std::vector<FloatMP>{radius}, std::vector<FloatMP>{threshold}}, 1u, true,
+                        CoordinatedDurationConfiguration{h, 2u},
+                        TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 1u, true, std::nullopt, true}};
+                    settings.predict_compatible_affine = strategy.has_value();
+                    CoordinatedIntegrationControllerMP controller(settings, limit);
+                    const auto denied = controller.step_reconditioned(solver, request, blocked);
+                    ARIADNE_TESTING_PROVE(denied.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked);
+                    ARIADNE_TESTING_PROVE(!denied.step && !denied.initial_clock && !denied.parameters);
+                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                        controller.step_reconditioned(solver, ValidatedIntegrationRequest::with_conditioning(
+                            field, ValidatedVectorMultivariateFunctionPatch(physical), clock_map,
+                            ValidatedVectorMultivariateFunctionPatch(Patch({wrong})), suggest(h)), enabled));
+                    auto inactive_controller = controller;
+                    const auto inactive = inactive_controller.step_reconditioned(solver, request, disabled);
+                    ARIADNE_TESTING_PROVE(inactive.decision.status == ReconditioningDecisionStatus::Disabled);
+                    ARIADNE_TESTING_REQUIRE(inactive.step && inactive.initial_clock && inactive.parameters);
+                    ARIADNE_TESTING_EXPECT_EQUAL(inactive.step->evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(inactive.initial_clock->domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(inactive.parameters->domain(), chart);
+
+                    const auto accepted = controller.step_reconditioned(solver, request, enabled);
+                    ARIADNE_TESTING_PROVE(accepted.decision.status == ReconditioningDecisionStatus::Ready);
+                    ARIADNE_TESTING_REQUIRE(accepted.step && accepted.initial_state && accepted.initial_clock &&
+                        accepted.parameters && accepted.decision.plan);
+                    const auto& plan = *accepted.decision.plan;
+                    const auto domain = plan.target_domain();
+                    ARIADNE_TESTING_EXPECT_EQUAL(domain.dimension(), 4u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(plan.retained_axes().size(), 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(accepted.decision.auxiliary_error_slots.size(), 2u);
+                    ARIADNE_TESTING_REQUIRE(accepted.decision.auxiliary_error_slots[0u] &&
+                        accepted.decision.auxiliary_error_slots[1u]);
+                    const auto clock_slot = *accepted.decision.auxiliary_error_slots[0u];
+                    const auto parameter_slot = *accepted.decision.auxiliary_error_slots[1u];
+                    ARIADNE_TESTING_PROVE(clock_slot != parameter_slot);
+                    ARIADNE_TESTING_PROVE(clock_slot >= accepted.decision.state_error_axes);
+                    ARIADNE_TESTING_PROVE(parameter_slot >= accepted.decision.state_error_axes);
+                    const auto* start = dynamic_cast<const Patch*>(accepted.initial_state->raw_pointer());
+                    const auto* origin = dynamic_cast<const Scalar*>(accepted.initial_clock->raw_pointer());
+                    const auto* constant = dynamic_cast<const Patch*>(accepted.parameters->raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(start != nullptr && origin != nullptr && constant != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(start->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(origin->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(constant->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(start->domain(), domain);
+                    ARIADNE_TESTING_EXPECT_EQUAL(origin->domain(), domain);
+                    ARIADNE_TESTING_EXPECT_EQUAL(constant->domain(), domain);
+                    const auto check_result = [&](const ValidatedIntegrationStep& result) {
+                        const auto report = controller.last_attempt_summary();
+                        ARIADNE_TESTING_PROVE(report.accepted);
+                        ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->certified_physical_errors[0u].precision(), precision);
+                        ARIADNE_TESTING_PROVE(report.endpoint->certified_physical_errors[0u] <= threshold);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), domain);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), symbolic);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.has_affine_continuation(), strategy.has_value());
+                        ARIADNE_TESTING_PROVE(!result.has_explicit_time());
+                    };
+                    check_result(*accepted.step);
+                    const auto next_clock = accepted.step->endpoint_clock_map(*accepted.initial_clock);
+                    const auto next_parameters = accepted.step->lift_map_to_endpoint_domain(*accepted.parameters);
+                    const auto second = controller.step(solver, ValidatedIntegrationRequest::with_conditioning(
+                        field, *accepted.step, next_clock, next_parameters, suggest(h)));
+                    check_result(second);
+                    const auto* first_endpoint = dynamic_cast<const Patch*>(accepted.step->evolve_model().raw_pointer());
+                    const auto* second_endpoint = dynamic_cast<const Patch*>(second.evolve_model().raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(first_endpoint != nullptr && second_endpoint != nullptr);
+                    for (const B& u : {B(-0.125_x, precision), B(0.125_x, precision)}) {
+                        for (const B& sign : {-one, one}) {
+                            Vector<B> point(domain.dimension(), zero);
+                            point[0u] = u;
+                            point[1u + clock_slot] = one;
+                            point[1u + parameter_slot] = sign;
+                            const B absolute_time = two + u + B(radius);
+                            const B fixed_parameter = one - u + sign * B(radius);
+                            ARIADNE_TESTING_PROVE(refines(u, (*start)(point)[0u]));
+                            ARIADNE_TESTING_PROVE(refines(absolute_time, (*origin)(point)));
+                            ARIADNE_TESTING_PROVE(refines(fixed_parameter, (*constant)(point)[0u]));
+                            const B first_duration(accepted.step->time_step(), precision);
+                            const B total(accepted.step->time_step() + second.time_step(), precision);
+                            const B velocity = three + (one + sign) * B(radius);
+                            ARIADNE_TESTING_PROVE(refines(u + velocity * first_duration + hlf(sqr(first_duration)),
+                                (*first_endpoint)(point)[0u]));
+                            ARIADNE_TESTING_PROVE(refines(u + velocity * total + hlf(sqr(total)),
+                                (*second_endpoint)(point)[0u]));
+                        }
+                    }
+                    ARIADNE_TESTING_EXPECT_EQUAL(physical.model(0u).error().raw(), radius);
+                    ARIADNE_TESTING_EXPECT_EQUAL(clock.model().error().raw(), radius);
+                    ARIADNE_TESTING_EXPECT_EQUAL(fixed.model().error().raw(), radius);
+                }
+            }
+        }
+    }
+
     //! \brief Force one temporal retry with a known native scalar radius.
     void test_interval_duration_controller() {
         const ExactBoxType domain{
@@ -1171,6 +1312,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_composition_accuracy_controller);
