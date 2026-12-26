@@ -152,10 +152,12 @@ class IntegratorBase : public IntegratorInterface {
     //! \details Reject nonfinite, nonsingleton or zero rows; check their
     //! physical dimension at step dispatch. No property threshold is stored.
     Void set_directional_directions(const Matrix<FloatDPBounds>& directions);
-    Void clear_directional_directions() { _directional_directions.reset(); }
+    //! \brief Supply exact nonzero physical rows in the selected MP arithmetic.
+    Void set_native_directional_directions(const Matrix<FloatMPBounds>& directions);
+    Void clear_directional_directions() { _directional_directions.reset(); _native_directional_directions.reset(); }
     //! \brief Whether either automatic or explicit selection is enabled.
     bool directional_continuation_enabled() const {
-        return _directional_continuation_enabled || _directional_directions.has_value();
+        return _directional_continuation_enabled || _directional_directions.has_value() || _native_directional_directions.has_value();
     }
 
     //! \brief Configure affine preconditioning for common step requests.
@@ -391,9 +393,17 @@ class IntegratorBase : public IntegratorInterface {
         IntegrationDetail::PreparedAccuracyCandidate<Raw>* coordinated,
         const Raw* native_limit) const;
 
+    //! \brief Reject directional rows or inherited evidence in incompatible arithmetic.
+    Void _validate_directional_request(const ValidatedIntegrationRequest&, const FloatMP* native_limit = nullptr) const;
+
     Void _attach_directional_continuation(
         const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
         const SymbolicTaylorState* symbolic_initial = nullptr) const;
+
+    template<class Raw>
+    Void _attach_native_directional_continuation(
+        const ValidatedIntegrationRequest& request, ValidatedIntegrationStep& result,
+        typename Raw::PrecisionType precision, const SymbolicRemainderPolicy::Function<Raw>* symbolic_initial) const;
 
     //! \brief Transitional internal qualification gate; not a public policy.
     friend struct IntegrationDetail::NumericalProducerTestAccess;
@@ -435,6 +445,7 @@ class IntegratorBase : public IntegratorInterface {
     ParameterPartitionPolicy _numerical_partition_policy = DEFAULT_PARAMETER_PARTITION_POLICY;
     bool _directional_continuation_enabled = false;
     std::optional<Matrix<FloatDPBounds>> _directional_directions;
+    std::optional<Matrix<FloatMPBounds>> _native_directional_directions;
     struct AffineConfiguration {
         AffinePreconditioningStrategy strategy;
         ExactDouble physical_maximum_error;

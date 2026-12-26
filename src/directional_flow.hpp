@@ -47,84 +47,78 @@ namespace Ariadne::IntegrationDetail {
 //! \details Row elimination is heuristic and is never used as a proof of
 //! conservation. Scale columns before eliminating, track the row operations,
 //! and normalize the first unused row by its largest absolute coefficient.
-//! Round to a fixed dyadic grid to avoid unnecessarily complicated weights.
+//! Preserve the legacy DP dyadic grid; native MP keeps the selected bit count.
 //! Every returned direction is simply an exact point row of weights; even
 //! a completely erroneous rank decision cannot invalidate certification.
-inline std::optional<Matrix<FloatDPBounds>> choose_near_null_direction(
-    const Matrix<FloatDPBounds>& linear) {
-    using X = FloatDPBounds;
+template<class Raw>
+std::optional<Matrix<Bounds<Raw>>> choose_near_null_direction(
+    const Matrix<Bounds<Raw>>& linear, typename Raw::PrecisionType precision) {
+    using X = Bounds<Raw>;
     const SizeType n = linear.row_size();
-    if (n == 0u || linear.column_size() != n) {
-        return std::nullopt;
-    }
-    std::vector<std::vector<double>> a(n, std::vector<double>(n, 0.0));
-    std::vector<std::vector<double>> weights(n, std::vector<double>(n, 0.0));
+    if (n == 0u || linear.column_size() != n) return std::nullopt;
+    const auto rnd = Raw::ROUND_TO_NEAREST;
+    const Raw zero(0u, precision), one(1u, precision);
+    const auto magnitude = [&](const Raw& value) { return abs(rnd, value); };
+    std::vector<std::vector<Raw>> a(n, std::vector<Raw>(n, zero));
+    std::vector<std::vector<Raw>> weights(n, std::vector<Raw>(n, zero));
     for (SizeType i = 0u; i != n; ++i) {
-        weights[i][i] = 1.0;
+        weights[i][i] = one;
         for (SizeType j = 0u; j != n; ++j) {
             const X entry = linear[i][j];
-            if (!finite_interval(entry) || entry.lower_raw() != entry.upper_raw()) {
+            if (entry.lower_raw().precision() != precision || entry.upper_raw().precision() != precision ||
+                !finite_interval(entry) || entry.lower_raw() != entry.upper_raw())
                 return std::nullopt;
-            }
-            a[i][j] = entry.lower_raw().get_d();
+            a[i][j] = entry.lower_raw();
         }
     }
     for (SizeType j = 0u; j != n; ++j) {
-        double scale = 0.0;
-        for (SizeType i = 0u; i != n; ++i) {
-            scale = std::max(scale, std::abs(a[i][j]));
-        }
-        if (scale > 0.0) {
-            for (SizeType i = 0u; i != n; ++i) {
-                a[i][j] /= scale;
-            }
-        }
+        Raw scale = zero;
+        for (SizeType i = 0u; i != n; ++i) scale = max(scale, magnitude(a[i][j]));
+        if (scale > zero)
+            for (SizeType i = 0u; i != n; ++i) a[i][j] = div(rnd, a[i][j], scale);
     }
-    const double threshold = 128.0 * std::numeric_limits<double>::epsilon() *
-                             static_cast<double>(n);
+    const Raw threshold = mul(rnd, mul(rnd, Raw(128u, precision), Raw::eps(precision)), Raw(n, precision));
     SizeType rank = 0u;
     for (SizeType j = 0u; j != n && rank != n; ++j) {
         SizeType pivot = rank;
-        for (SizeType i = rank + 1u; i != n; ++i) {
-            if (std::abs(a[i][j]) > std::abs(a[pivot][j])) {
-                pivot = i;
-            }
-        }
-        if (std::abs(a[pivot][j]) <= threshold) {
-            continue;
-        }
+        for (SizeType i = rank + 1u; i != n; ++i)
+            if (magnitude(a[i][j]) > magnitude(a[pivot][j])) pivot = i;
+        if (magnitude(a[pivot][j]) <= threshold) continue;
         std::swap(a[rank], a[pivot]);
         std::swap(weights[rank], weights[pivot]);
         for (SizeType i = rank + 1u; i != n; ++i) {
-            const double factor = a[i][j] / a[rank][j];
+            const Raw factor = div(rnd, a[i][j], a[rank][j]);
             for (SizeType k = 0u; k != n; ++k) {
-                a[i][k] -= factor * a[rank][k];
-                weights[i][k] -= factor * weights[rank][k];
-                if (!std::isfinite(a[i][k]) || !std::isfinite(weights[i][k])) {
-                    return std::nullopt;
-                }
+                a[i][k] = sub(rnd, a[i][k], mul(rnd, factor, a[rank][k]));
+                weights[i][k] = sub(rnd, weights[i][k], mul(rnd, factor, weights[rank][k]));
+                if (!is_finite(a[i][k]) || !is_finite(weights[i][k])) return std::nullopt;
             }
         }
         ++rank;
     }
-    if (rank == n) {
-        return std::nullopt;
-    }
+    if (rank == n) return std::nullopt;
     SizeType largest = 0u;
-    for (SizeType j = 1u; j != n; ++j) {
-        if (std::abs(weights[rank][j]) > std::abs(weights[rank][largest])) {
-            largest = j;
-        }
-    }
-    const double scale = weights[rank][largest];
-    Matrix<X> direction(1u, n, X(0u, dp));
+    for (SizeType j = 1u; j != n; ++j)
+        if (magnitude(weights[rank][j]) > magnitude(weights[rank][largest])) largest = j;
+    const Raw scale = weights[rank][largest];
+    if (!is_finite(scale) || scale == zero) return std::nullopt;
+    Matrix<X> direction(1u, n, X(zero));
     for (SizeType j = 0u; j != n; ++j) {
-        const double normalized = weights[rank][j] / scale;
-        // 24 fractional bits fit in an ordinary signed int, including MSVC.
-        const int numerator = static_cast<int>(std::round(std::ldexp(normalized, 24)));
-        direction[0u][j] = X(FloatDP(Dyadic(numerator, 24u), dp));
+        Raw normalized = div(rnd, weights[rank][j], scale);
+        // Keep the historical DP grid; MP retains the complete native row.
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            const Raw grid(16777216u, precision);
+            normalized = div(rnd, round(mul(rnd, normalized, grid)), grid);
+        }
+        if (!is_finite(normalized)) return std::nullopt;
+        direction[0u][j] = X(normalized);
     }
     return direction;
+}
+
+inline std::optional<Matrix<FloatDPBounds>> choose_near_null_direction(
+    const Matrix<FloatDPBounds>& linear) {
+    return choose_near_null_direction<FloatDP>(linear, dp);
 }
 
 //! \brief Upper bounds on the directional error of the original point polynomials.
@@ -419,6 +413,23 @@ ValidatedVectorMultivariateTaylorFunctionModel<Raw> conditioned_directional_argu
     return result;
 }
 
+//! \brief Native evaluation box inside the outward DP function chart.
+template<class Raw, class PhysicalBox>
+Vector<Bounds<Raw>> directional_evaluation_arguments(const ExactBoxType& domain,
+    const PhysicalBox& box, const StepSizeType& start, const StepSizeType& end,
+    bool has_time_axis, typename Raw::PrecisionType precision) {
+    using X = Bounds<Raw>;
+    Vector<X> arguments(domain.dimension(), precision);
+    for (SizeType i = 0u; i != domain.dimension(); ++i)
+        arguments[i] = X(Raw(Dyadic(domain[i].lower_bound()), down, precision),
+                         Raw(Dyadic(domain[i].upper_bound()), up, precision));
+    for (SizeType i = 0u; i != box.dimension(); ++i)
+        arguments[i] = X(box[i].lower_bound().raw(), box[i].upper_bound().raw());
+    if (has_time_axis)
+        arguments[box.dimension()] = X(Raw(start, down, precision), Raw(end, up, precision));
+    return arguments;
+}
+
 //! \details Evaluate l*f on each physical slab before integrating over
 //! a disjoint temporal partition. Apply the row before taking a range to
 //! retain cancellations between field components. The slabs share the
@@ -485,16 +496,8 @@ std::optional<TypedDirectionalFlowIncrements<Raw>> integrate_directional_observa
         } else {
             // Restrict the observation to the original native slab box and
             // exact time interval. The rounded chart is not the proof box.
-            const auto domain = projected.domain();
-            Vector<X> arguments(domain.dimension(), precision);
-            for (SizeType i = 0u; i != domain.dimension(); ++i)
-                arguments[i] = X(Raw(Dyadic(domain[i].lower_bound()), down, precision),
-                                 Raw(Dyadic(domain[i].upper_bound()), up, precision));
-            for (SizeType i = 0u; i != n; ++i)
-                arguments[i] = X(box[i].lower_bound().raw(), box[i].upper_bound().raw());
-            if (conditioning != nullptr || step.has_explicit_time())
-                arguments[n] = X(Raw(start, down, precision), Raw(end, up, precision));
-            return projected(arguments)[0u];
+            return projected(directional_evaluation_arguments<Raw>(projected.domain(), box, start, end,
+                conditioning != nullptr || step.has_explicit_time(), precision))[0u];
         }
     };
     return integrate_directional_reach_slabs<Raw>(step, &initial_domain, project_derivative, precision);

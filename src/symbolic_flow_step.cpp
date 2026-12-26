@@ -1461,10 +1461,7 @@ ValidatedIntegrationStep IntegrationDetail::CoordinatedAccuracyController::step(
         throw std::invalid_argument("Native MP coordinated symbolic dispatch is not implemented");
     _attempt = CoordinatedAccuracyAttemptReport{};
     _attempt.requested_duration = request.time_step();
-    if (integrator._directional_directions &&
-        integrator._directional_directions->column_size() != request.initial().dimension()) {
-        throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
-    }
+    integrator._validate_directional_request(request);
     const auto* policy = std::get_if<SymbolicRemainderPolicy>(&integrator._remainder_policy);
     const bool affine = integrator._affine_configuration.has_value();
     const bool equation = request.field_as<ValidatedVectorMultivariateFunction>() != nullptr;
@@ -1642,12 +1639,14 @@ IntegratorBase::PreparedReconditionedRequest<Raw> IntegratorBase::_prepare_recon
     constexpr bool mp = std::is_same_v<Raw, FloatMP>;
     const auto precision = reconditioning.configuration().maximum_spacial_error.precision();
     if constexpr (mp) {
+        const FloatMP& limit = reconditioning.configuration().maximum_spacial_error;
+        this->_validate_directional_request(request, &limit);
         if (request.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
-            this->directional_continuation_enabled() || request._directional_continuations ||
             (request._affine_continuation && !request._affine_continuation->state.uses_native_mp()) ||
             request.field_as<ValidatedVectorMultivariateFunction>() == nullptr)
             throw std::invalid_argument("Native MP reconditioning requires supported equation policies");
     } else {
+        this->_validate_directional_request(request);
         if (request.native_symbolic_initial_mapping<FloatMP>() != nullptr)
             throw std::invalid_argument("Native MP symbolic reconditioning requires native MP dispatch");
     }
@@ -1768,21 +1767,17 @@ IntegratorBase::PreparedReconditionedRequest<Raw> IntegratorBase::_prepare_recon
             // only their independent endpoint observable, transformed by the
             // same plan as the physical state and conditioning maps. Its
             // error stays uniform; do not allocate another uncertainty axis.
-            if constexpr (!mp) {
-                if (request._directional_continuations) {
-                    List<DirectionalContinuation> carried;
-                    for (const auto& certificate: *request._directional_continuations) {
-                        const auto* endpoint = dynamic_cast<const NativeScalar*>(certificate.evolve_model.raw_pointer());
-                        if (endpoint != nullptr && endpoint->domain() == prepared.decision.plan->source_domain()) {
-                            carried.append(DirectionalContinuation{
-                                certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(prepared.decision.plan->apply_native_scalar(*endpoint)), certificate.dynamically_selected});
-                        }
-                    }
-                    numerical._directional_continuations = carried.empty()
-                                                             ? nullptr
-                                                             : std::make_shared<const List<DirectionalContinuation>>(std::move(carried));
+            List<TypedDirectionalContinuation<Raw>> carried;
+            for (const auto& certificate : request._directional_continuations.template get<Raw>()) {
+                const auto* endpoint = dynamic_cast<const NativeScalar*>(certificate.evolve_model.raw_pointer());
+                if (endpoint != nullptr && endpoint->precision() == precision &&
+                    endpoint->domain() == prepared.decision.plan->source_domain()) {
+                    carried.append(TypedDirectionalContinuation<Raw>{
+                        certificate.direction, {}, ValidatedScalarMultivariateFunctionPatch(
+                            prepared.decision.plan->apply_native_scalar(*endpoint)), certificate.dynamically_selected});
                 }
             }
+            numerical._directional_continuations.template set<Raw>(std::move(carried));
             numerical._affine_continuation = prepared.affine
                                                ? std::make_shared<const AffineContinuation>(std::move(*prepared.affine))
                                                : nullptr;

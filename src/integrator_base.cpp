@@ -298,6 +298,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* native_coordinated) const {
     if (native_coordinated != nullptr && native_limit == nullptr)
         throw std::invalid_argument("Native MP controller requires a native numerical tolerance");
+    this->_validate_directional_request(source, native_limit);
     const auto* native_symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     if (native_limit == nullptr && source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
         throw std::invalid_argument("Native MP symbolic state requires native MP dispatch");
@@ -317,9 +318,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             (native_symbolic_policy != nullptr && !_affine_configuration && source._affine_continuation) ||
             (native_symbolic_policy == nullptr && source.has_symbolic_initial_mapping()) ||
             source.native_symbolic_initial_mapping<FloatDP>() != nullptr ||
-            this->directional_continuation_enabled() ||
             (source._affine_continuation && !source._affine_continuation->state.uses_native_mp()) ||
-            source._directional_continuations ||
             source.has_affine_local_bound() ||
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
             throw std::invalid_argument("Native MP step requires supported equation policies");
@@ -441,9 +440,6 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             return this->_accept_mp_producer(IntegrationDetail::PreparedNumericalStep(request),
                 *native_limit, {}, {}, nullptr, native_coordinated);
         }
-        if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
-            throw std::invalid_argument("Explicit directional rows must have the physical state dimension");
-        }
         const auto* symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
         if (_qualify_numerical_producer &&
             ((coordinated != nullptr &&
@@ -512,12 +508,27 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
         }
         return this->_affine_step(request, symbolic_policy, coordinated);
     };
+    // Attach optional physical observables only to the assembled native result,
+    // never to tentative local candidates or affine coordinate representations.
+    auto finish = [&]() {
+        auto result = dispatch();
+        if (native_limit != nullptr && this->directional_continuation_enabled()) {
+            const auto precision = native_limit->precision();
+            const auto symbolic = native_symbolic_policy != nullptr
+                ? std::optional(IntegrationDetail::prepare_native_symbolic_initial_state<FloatMP>(
+                    request, this->function_factory(), *native_symbolic_policy, precision))
+                : std::nullopt;
+            this->_attach_native_directional_continuation<FloatMP>(
+                request, result, precision, symbolic ? &*symbolic : nullptr);
+        }
+        return result;
+    };
     if (IntegrationDetail::ScopedBoundingSearch::current() != nullptr)
-        return dispatch();
+        return finish();
     IntegrationDetail::ScopedBoundingSearch search(request._inherited_bounding_partition_history,
         _affine_configuration.has_value() || static_cast<bool>(request._affine_continuation) ||
         request.has_external_conditioning());
-    auto result = dispatch();
+    auto result = finish();
     result._bounding_partition_history = search.accepted(result.time_step());
     return result;
 }

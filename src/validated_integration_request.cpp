@@ -437,7 +437,7 @@ void ValidatedIntegrationRequest::validate() const {
         const auto& bound = *_native_mp_bounding_box;
         if (_bounding_box || _maximum_step || !field_as<ValidatedVectorMultivariateFunction>() ||
             native_symbolic_initial_mapping<FloatDP>() != nullptr ||
-            (_affine_continuation && !_affine_continuation->state.uses_native_mp()) || _directional_continuations ||
+            (_affine_continuation && !_affine_continuation->state.uses_native_mp()) || _directional_continuations.has<FloatDP>() ||
             _external_conditioning || _affine_local_bound || bound.size() != _initial.dimension())
             throw std::invalid_argument("Invalid native MP prescribed state tube request");
         for (SizeType i = 0u; i != bound.size(); ++i) {

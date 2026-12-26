@@ -66,12 +66,43 @@ struct BoundingPartitionHistory {
 //! partition. The endpoint is independently certified and used for continuation.
 //! For inclusions the certificate bounds the observable of admitted trajectories
 //! over the fresh input coordinates of each corresponding physical map.
-struct DirectionalContinuation {
-    Matrix<FloatDPBounds> direction;
+template<class Raw>
+struct TypedDirectionalContinuation {
+    Matrix<Bounds<Raw>> direction;
     List<ValidatedScalarMultivariateFunctionPatch> reach_models;
     ValidatedScalarMultivariateFunctionPatch evolve_model;
     bool dynamically_selected = false; //!< Also selected by the dynamic heuristic.
 };
+
+using DirectionalContinuation = TypedDirectionalContinuation<FloatDP>;
+
+namespace IntegrationDetail {
+
+//! \brief One immutable directional continuation in the selected arithmetic.
+class DirectionalContinuationStorage {
+    std::variant<std::monostate,
+        std::shared_ptr<const List<TypedDirectionalContinuation<FloatDP>>>,
+        std::shared_ptr<const List<TypedDirectionalContinuation<FloatMP>>>> _value;
+  public:
+    template<class Raw>
+    const List<TypedDirectionalContinuation<Raw>>& get() const {
+        static const List<TypedDirectionalContinuation<Raw>> empty;
+        const auto* retained = std::get_if<std::shared_ptr<const List<TypedDirectionalContinuation<Raw>>>>(&_value);
+        return retained != nullptr && *retained ? **retained : empty;
+    }
+    template<class Raw>
+    bool has() const {
+        return !get<Raw>().empty();
+    }
+    template<class Raw>
+    void set(List<TypedDirectionalContinuation<Raw>> value) {
+        if (value.empty()) reset();
+        else _value = std::make_shared<const List<TypedDirectionalContinuation<Raw>>>(std::move(value));
+    }
+    void reset() { _value = std::monostate{}; }
+};
+
+} // namespace IntegrationDetail
 
 /** @brief Common, validated enclosures of a single integration step.
  *
@@ -103,7 +134,7 @@ class ValidatedIntegrationStep {
     ExactBoxType _constant_parameter_domain;
     std::any _representation;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
-    std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
+    IntegrationDetail::DirectionalContinuationStorage _directional_continuations;
     std::variant<std::monostate,
         std::shared_ptr<const TypedSymbolicTaylorFlowStep<FloatDP>>,
         std::shared_ptr<const TypedSymbolicTaylorFlowStep<FloatMP>>> _symbolic_continuation;
@@ -480,9 +511,16 @@ class ValidatedIntegrationStep {
     const AffineContinuation* affine_continuation() const { return _affine_continuation.get(); }
 
     //! \brief All successfully certified physical observables, in selection order.
+    template<class Raw>
+    const List<TypedDirectionalContinuation<Raw>>& native_directional_continuations() const {
+        return _directional_continuations.template get<Raw>();
+    }
+
+    //! \brief Historical DP view; native MP certificates require explicit access.
     const List<DirectionalContinuation>& directional_continuations() const {
-        static const List<DirectionalContinuation> empty;
-        return _directional_continuations ? *_directional_continuations : empty;
+        if (_directional_continuations.has<FloatMP>())
+            throw std::invalid_argument("Directional continuation uses native MP arithmetic");
+        return native_directional_continuations<FloatDP>();
     }
 
     //! \brief Whether the authoritative continuation retains symbolic uncertainty.

@@ -79,7 +79,7 @@ class ValidatedIntegrationRequest {
     bool _bounding_box_is_existence_evidence = false;
     std::optional<ValidatedVectorMultivariateFunctionPatch> _initial_mapping;
     std::shared_ptr<const AffineContinuation> _affine_continuation;
-    std::shared_ptr<const List<DirectionalContinuation>> _directional_continuations;
+    IntegrationDetail::DirectionalContinuationStorage _directional_continuations;
     std::variant<std::monostate,
         std::shared_ptr<const SymbolicTaylorState>,
         std::shared_ptr<const SymbolicRemainderPolicy::Function<FloatMP>>> _symbolic_initial_mapping;

@@ -164,7 +164,7 @@ class CoordinatedIntegrationController {
 //! The positive native baseline tolerance fixes the MP bit count for this
 //! continuation. All targets and returned numerical certificates retain that
 //! precision. The final unified precision API and bindings are P7 work.
-//! Native reconditioning retains the selected precision; directional and other
+//! Native reconditioning and directional continuation retain the selected precision; other
 //! unsupported policies are not silently converted to DP.
 class CoordinatedIntegrationControllerMP {
     std::unique_ptr<IntegrationDetail::NativeMPCoordinatedAccuracyController> _implementation;
