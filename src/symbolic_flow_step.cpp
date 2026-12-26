@@ -1713,7 +1713,8 @@ IntegratorBase::PreparedReconditionedRequest<Raw> IntegratorBase::_prepare_recon
                 append(parameters_map->get(i));
             }
         }
-        const ValidatedFunctionPatchFactory factory(make_taylor_function_patch_factory(physical.properties()));
+        const ValidatedFunctionPatchFactory factory(
+            new ScaledFunctionPatchFactory<ValidatedTaylorModel<Raw>>(physical.properties()));
         auto prepared = prepare_reconditioning<Raw>(reconditioning, physical, factory,
                                                this->affine_preconditioning(), protection, maps);
         if (prepared.decision.status == ReconditioningDecisionStatus::ParameterLimitBlocked) {
