@@ -184,10 +184,13 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
         coordinated->supports_prepared_composition() && !_affine_configuration &&
         (symbolic || (std::holds_alternative<IntervalRemainderPolicy>(_remainder_policy) &&
                       prepared.has_initial_mapping()));
+    const bool controlled_affine_completion = coordinated != nullptr &&
+        coordinated->supports_prepared_composition() && _affine_configuration &&
+        prepared.has_initial_mapping() && complete_fresh;
     std::optional<TypedNativeLocalAccuracyProposal<Raw>> initial;
     if (coordinated != nullptr) {
         if (proposal != nullptr ||
-            (!coordinated->supports_prepared_local_only() && !controlled_composition))
+            (!coordinated->supports_prepared_local_only() && !controlled_composition && !controlled_affine_completion))
             throw std::invalid_argument("Unsupported prepared native MP controller composition configuration");
         validate_coordinated_accuracy_precision(coordinated->configuration, native_limit.precision());
         initial = coordinated->initial_proposal(native_mp_local_accuracy_baseline(*this, native_limit),

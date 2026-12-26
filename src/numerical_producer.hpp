@@ -336,6 +336,12 @@ struct NumericalProducerTestAccess {
         TypedNativeCoordinatedAccuracyCandidate<FloatMP>* coordinated = nullptr) {
         return integrator._accept_mp_producer(prepared, limit, complete_fresh, {}, proposal, coordinated);
     }
+    //! \brief Exercise the full native dispatch, without publishing controller history.
+    static ValidatedIntegrationStep dispatch_mp_coordinated(const IntegratorBase& integrator,
+        const ValidatedIntegrationRequest& request, const FloatMP& limit,
+        TypedNativeCoordinatedAccuracyCandidate<FloatMP>& coordinated) {
+        return integrator._dispatch_step(request, nullptr, &limit, &coordinated);
+    }
     //! \brief Exercise the actual common member transaction with a typed producer.
     template<class Raw, class... Args>
     static ValidatedIntegrationStep certify_native(const IntegratorBase& integrator, Args&&... args) {

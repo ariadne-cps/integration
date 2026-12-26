@@ -976,14 +976,14 @@ std::optional<IntegrationDetail::NativeParameterErrorEnvelope> IntegrationDetail
 template<class Raw>
 ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* symbolic_policy,
-    IntegrationDetail::CoordinatedAccuracyCandidate* coordinated, const Raw* native_limit) const {
+    IntegrationDetail::PreparedAccuracyCandidate<Raw>* coordinated, const Raw* native_limit) const {
     using namespace IntegrationDetail;
     using NativeMapping = typename TypedNativeParameterFreshEvidence<Raw>::Model;
     constexpr bool mp = std::is_same_v<Raw, FloatMP>;
     const auto precision = [&]() {
         if constexpr (mp) {
-            if (native_limit == nullptr || coordinated != nullptr)
-                throw std::invalid_argument("Native MP affine step requires native completion");
+            if (native_limit == nullptr)
+                throw std::invalid_argument("Native MP affine step requires a native tolerance");
             return native_limit->precision();
         } else {
             return dp;
@@ -1109,7 +1109,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
     if (coordinated != nullptr &&
         (coordinated->configuration.predict_compatible_affine || coordinated->configuration.predict_affine_scalar)) {
         coordinated->attempt.affine_input_frame.emplace(
-            IntegrationDetail::AffinePredictionFrame::from(strategy, state));
+            IntegrationDetail::TypedAffinePredictionFrame<Raw>::from(strategy, state));
     }
     if (_qualify_numerical_producer || mp) {
         // Keep the existing frame preparation and transform the equation
@@ -1302,19 +1302,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
                 if (any_stationary || controlled || section_endpoint) {
                     try {
                         const auto* local = tentative.native_symbolic_continuation<Raw>();
-                        auto restored = [&]() {
-                            if constexpr (mp)
-                                return PreparedSymbolicComposition::restore_stationary_physical_native<Raw>(
-                                    *local, state, *symbolic_initial, *stationary_preparation, stationary,
-                                    fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
-                                    nullptr, section_endpoint ? &fresh_physical->points.endpoint : nullptr);
-                            else
-                                return PreparedSymbolicComposition::restore_stationary_physical(
-                                    *local, state, *symbolic_initial, *stationary_preparation, stationary,
-                                    fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
-                                    controlled ? coordinated : nullptr,
-                                    section_endpoint ? &fresh_physical->points.endpoint : nullptr);
-                        }();
+                        auto restored = PreparedSymbolicComposition::restore_stationary_physical_native<Raw>(
+                            *local, state, *symbolic_initial, *stationary_preparation, stationary,
+                            fresh, native_parameters, conditioning ? &conditioning->mapping : nullptr,
+                            controlled ? coordinated : nullptr,
+                            section_endpoint ? &fresh_physical->points.endpoint : nullptr);
                         physical = retain_native_symbolic_continuation<Raw>(
                             std::make_shared<const Flow>(std::move(restored)));
                     } catch (const DomainException& failure) {
@@ -1328,8 +1320,31 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             // Only after joint symbolic restoration may stationary rows
             // use the same physical fresh-error rule as interval rows.
             const auto errors = typed_native_additive_error_envelope(fresh_physical->points, fresh_physical->correction);
-            if (!errors || !typed_native_parameter_errors_fit<Raw>(*errors, std::optional<Raw>(physical_limit))) {
-                last_completion_rejection = "fresh physical error budget";
+            if (!errors) {
+                last_completion_rejection = "nonfinite fresh physical error envelope";
+                return false;
+            }
+            // A controlled branch has its own independent physical certificate.
+            // Retain the intermediate affine physical-local guard only on
+            // untargeted branches; never charge a targeted branch twice.
+            (void)typed_native_parameter_errors_fit(*errors, std::nullopt);
+            const auto within_physical_limit = [&](const std::vector<Raw>& radii) {
+                for (const auto& radius : radii)
+                    if (radius > physical_limit) return false;
+                return true;
+            };
+            const bool controlled_reach = coordinated != nullptr && coordinated->configuration.targets.reach.has_value();
+            const bool controlled_endpoint = coordinated != nullptr && coordinated->configuration.targets.endpoint.has_value();
+            if (!controlled_reach) {
+                for (const auto& reach : errors->reach) {
+                    if (!within_physical_limit(reach)) {
+                        last_completion_rejection = "fresh physical reach error budget";
+                        return false;
+                    }
+                }
+            }
+            if (!controlled_endpoint && !within_physical_limit(errors->endpoint)) {
+                last_completion_rejection = "fresh physical endpoint error budget";
                 return false;
             }
             if (section_endpoint && symbolic_frame == nullptr) {
@@ -1359,11 +1374,9 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             if (symbolic_frame == nullptr) {
                 if (state.has_physical_mapping())
                     physical = preserve_native_stationary_components<Raw>(stationary, physical, state.physical_mapping());
-                if constexpr (!mp) {
-                    if (coordinated != nullptr && coordinated->supports_prepared_composition())
-                        physical = complete_prepared_interval_composition(physical, fresh, *coordinated,
-                            &state, &stationary);
-                }
+                if (coordinated != nullptr && coordinated->supports_prepared_composition())
+                    physical = complete_prepared_interval_composition_native<Raw>(
+                        physical, fresh, *coordinated, &state, &stationary);
             }
             if (!native_compression_box_fits<Raw>(physical.template native_reach<Raw>(), precision, request) ||
                 !native_compression_box_fits<Raw>(physical.template native_evolve<Raw>(), precision, request)) {
@@ -1404,7 +1417,8 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
         };
         try {
             if constexpr (mp)
-                return this->_accept_mp_producer(prepared, *native_limit, complete, prepare_bound);
+                return this->_accept_mp_producer(prepared, *native_limit, complete, prepare_bound,
+                    nullptr, coordinated);
             else
                 return this->_accept_numerical_producer(prepared, {}, complete, coordinated, prepare_bound);
         } catch (const FlowTimeStepException& failure) {
@@ -1589,8 +1603,11 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
 ValidatedIntegrationStep IntegratorBase::_affine_step(
     const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated, const FloatMP* native_limit) const {
-    if (native_limit != nullptr)
-        return _affine_step_native<FloatMP>(request, policy, coordinated, native_limit);
+    if (native_limit != nullptr) {
+        if (coordinated != nullptr)
+            throw std::invalid_argument("DP controller cannot dispatch an MP affine step");
+        return _affine_step_native<FloatMP>(request, policy, nullptr, native_limit);
+    }
     return _affine_step_native<FloatDP>(request, policy, coordinated, nullptr);
 }
 

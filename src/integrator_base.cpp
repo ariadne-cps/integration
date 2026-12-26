@@ -293,7 +293,10 @@ ValidatedIntegrationStep IntegratorBase::step_native(
 ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     const ValidatedIntegrationRequest& source,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
-    const FloatMP* native_limit) const {
+    const FloatMP* native_limit,
+    IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* native_coordinated) const {
+    if (native_coordinated != nullptr && native_limit == nullptr)
+        throw std::invalid_argument("Native MP controller requires a native numerical tolerance");
     const auto* native_symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
     if (native_limit == nullptr && source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
         throw std::invalid_argument("Native MP symbolic state requires native MP dispatch");
@@ -320,26 +323,42 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
             throw std::invalid_argument("Native MP step requires supported equation policies");
         }
+        if (native_coordinated != nullptr) {
+            const auto& configuration = native_coordinated->configuration;
+            IntegrationDetail::validate_coordinated_accuracy_precision(configuration, native_limit->precision());
+            for (const auto* target : {&configuration.targets.reach, &configuration.targets.endpoint}) {
+                if (*target)
+                    IntegrationDetail::validate_composition_accuracy_targets(source.initial().dimension(), **target);
+            }
+        }
     }
     // A box-only controlled first step needs an actual carried chart for
     // Horner composition, not the producer's internal trivial observation.
     // Take its policy from the original configured factory, before any
     // numerical retuning. Never replace a caller's explicit map or policy.
     std::optional<ValidatedIntegrationRequest> prepared_initial;
-    if (_qualify_numerical_producer && coordinated != nullptr &&
-        coordinated->supports_prepared_composition() &&
+    const bool controlled_projection =
+        (native_coordinated != nullptr && native_coordinated->supports_prepared_composition()) ||
+        (_qualify_numerical_producer && coordinated != nullptr && coordinated->supports_prepared_composition());
+    if (controlled_projection &&
         source.field_as<ValidatedVectorMultivariateFunction>() != nullptr &&
         !source.has_initial_mapping() && !source.has_symbolic_initial_mapping() &&
         !source.has_external_conditioning() && !source.has_affine_local_bound()) {
-        using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
         const auto chart = product(source.initial(), source.constant_parameter_domain());
-        auto mapping = IntegrationDetail::checked_native_factory_projection(
-            this->function_factory(), chart, source.initial().dimension());
-        const auto* native = dynamic_cast<const Native*>(mapping.raw_pointer());
-        const auto properties = native->properties();
-        if (!properties.supports_graded_threshold_trials() ||
-            !properties.hard_degree_cap() || !properties.absolute_sweep_threshold())
-            throw std::invalid_argument("Composition budget requires a carried sweeper supporting graded threshold trials");
+        const auto projection = [&]<class Raw>(typename Raw::PrecisionType precision) {
+            using Native = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+            auto mapping = IntegrationDetail::checked_typed_native_factory_projection<Raw>(
+                this->function_factory(), chart, source.initial().dimension(), precision);
+            const auto& native = dynamic_cast<const Native&>(*mapping.raw_pointer());
+            const auto properties = native.properties();
+            if (!properties.supports_graded_threshold_trials() ||
+                !properties.hard_degree_cap() || !properties.absolute_sweep_threshold())
+                throw std::invalid_argument("Composition budget requires a carried sweeper supporting graded threshold trials");
+            return mapping;
+        };
+        auto mapping = native_limit != nullptr
+            ? projection.template operator()<FloatMP>(native_limit->precision())
+            : projection.template operator()<FloatDP>(dp);
         prepared_initial.emplace(source);
         prepared_initial->_initial_mapping = std::move(mapping);
         prepared_initial->validate();
@@ -351,7 +370,8 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     auto dispatch = [&]() -> ValidatedIntegrationStep {
         if (native_limit != nullptr) {
             if (_affine_configuration)
-                return this->_affine_step(request, native_symbolic_policy, nullptr, native_limit);
+                return this->_affine_step_native<FloatMP>(request, native_symbolic_policy,
+                    native_coordinated, native_limit);
             if (native_symbolic_policy != nullptr) {
                 using namespace IntegrationDetail;
                 const auto previous = prepare_native_symbolic_initial_state<FloatMP>(
@@ -372,9 +392,10 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
                 const ValidatedVectorMultivariateFunctionPatch observation(previous.materialize());
                 const PreparedNumericalStep prepared(numerical, previous.domain(),
                     request.inherited_parameter_partition(), observation, nullptr, nullptr, &previous);
-                return this->_accept_mp_producer(prepared, *native_limit);
+                return this->_accept_mp_producer(prepared, *native_limit, {}, {}, nullptr, native_coordinated);
             }
-            return this->_accept_mp_producer(IntegrationDetail::PreparedNumericalStep(request), *native_limit);
+            return this->_accept_mp_producer(IntegrationDetail::PreparedNumericalStep(request),
+                *native_limit, {}, {}, nullptr, native_coordinated);
         }
         if (_directional_directions && _directional_directions->column_size() != request.initial().dimension()) {
             throw std::invalid_argument("Explicit directional rows must have the physical state dimension");

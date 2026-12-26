@@ -304,7 +304,8 @@ class IntegratorBase : public IntegratorInterface {
     ValidatedIntegrationStep _dispatch_step(
         const ValidatedIntegrationRequest& request,
         IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
-        const FloatMP* native_limit = nullptr) const;
+        const FloatMP* native_limit = nullptr,
+        IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* native_coordinated = nullptr) const;
     //! \brief Native local surrogate certificates before carried composition.
     struct HighOrderInclusionLocalStep {
         ValidatedVectorMultivariateTaylorFunctionModelDP reach;
@@ -377,7 +378,7 @@ class IntegratorBase : public IntegratorInterface {
     template<class Raw>
     ValidatedIntegrationStep _affine_step_native(
         const ValidatedIntegrationRequest& request, const SymbolicRemainderPolicy* policy,
-        IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
+        IntegrationDetail::PreparedAccuracyCandidate<Raw>* coordinated,
         const Raw* native_limit) const;
 
     Void _attach_directional_continuation(
