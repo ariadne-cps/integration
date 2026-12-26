@@ -335,7 +335,12 @@ ConditioningChart prepare_native_conditioning(
             make_taylor_function_with_remainder(mapping, SymbolicRemainderPolicy(0u)));
         return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
     }
-    auto domain = cast_exact_box(UpperBoxType(mapping.range()));
+    auto domain = [&]() {
+        if constexpr (std::is_same_v<Raw, FloatMP>)
+            return IntegrationDetail::outward_function_chart(mapping.range(), mapping.precision());
+        else
+            return cast_exact_box(UpperBoxType(mapping.range()));
+    }();
     return {ValidatedVectorMultivariateFunctionPatch(mapping), std::move(domain)};
 }
 

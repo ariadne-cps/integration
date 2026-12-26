@@ -63,6 +63,7 @@
 #include "ordinary_additive_producer.hpp"
 #include "numerical_producer.hpp"
 #include "native_flow_chart.hpp"
+#include "step_orchestration.hpp"
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
@@ -319,7 +320,9 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             this->directional_continuation_enabled() ||
             (source._affine_continuation && !source._affine_continuation->state.uses_native_mp()) ||
             source._directional_continuations ||
-            (source.has_external_conditioning() && !_affine_configuration) || source.has_affine_local_bound() ||
+            (source.has_external_conditioning() && !_affine_configuration &&
+             (native_symbolic_policy != nullptr || native_coordinated != nullptr)) ||
+            source.has_affine_local_bound() ||
             source.field_as<ValidatedVectorMultivariateFunction>() == nullptr) {
             throw std::invalid_argument("Native MP step requires supported equation policies");
         }
@@ -372,6 +375,36 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
             if (_affine_configuration)
                 return this->_affine_step_native<FloatMP>(request, native_symbolic_policy,
                     native_coordinated, native_limit);
+            if (request.has_external_conditioning()) {
+                // Use the same prepared equation and explicit conditioning
+                // maps as the affine transaction, but keep physical state
+                // coordinates. The numerical time is elapsed time; the
+                // clock and fixed parameters remain correlated with the map.
+                using namespace IntegrationDetail;
+                if (!request.step_size_is_maximum() || request.has_bounding_box() ||
+                    request.has_native_mp_bounding_box() || !request.has_initial_mapping())
+                    throw std::invalid_argument("Native MP correlated equation requires an adaptive unbounded request");
+                using ConditionedModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
+                const auto& mapping = request.initial_mapping();
+                const auto* native_mapping = dynamic_cast<const ConditionedModel*>(mapping.raw_pointer());
+                const auto precision = native_limit->precision();
+                if (native_mapping == nullptr || native_mapping->precision() != precision)
+                    throw std::invalid_argument("Conditioned state and native tolerance precision differ");
+                const auto conditioning = StepOrchestration::prepare_conditioning(
+                    request.initial_clock(), request.parameter_mapping(), false);
+                const auto* native_conditioning = dynamic_cast<const ConditionedModel*>(conditioning.mapping.raw_pointer());
+                if (native_conditioning == nullptr || native_conditioning->precision() != precision)
+                    throw std::invalid_argument("Conditioning and native tolerance precision differ");
+                const auto physical = outward_function_chart(native_mapping->range(), precision);
+                const auto clocked = StepOrchestration::conditioned_equation_field(
+                    *request.field_as<ValidatedVectorMultivariateFunction>(), mapping.result_size(),
+                    request.parameter_mapping().result_size());
+                const ValidatedIntegrationRequest numerical(clocked, physical, StepSizeType(0u),
+                    suggest(request.time_step()), conditioning.domain);
+                const PreparedNumericalStep prepared(numerical, mapping.domain(),
+                    request.inherited_parameter_partition(), mapping, &conditioning.mapping, &request);
+                return this->_accept_mp_producer(prepared, *native_limit);
+            }
             if (native_symbolic_policy != nullptr) {
                 using namespace IntegrationDetail;
                 const auto previous = prepare_native_symbolic_initial_state<FloatMP>(

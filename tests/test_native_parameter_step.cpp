@@ -8172,6 +8172,81 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \\brief Non-affine MP conditioning retains the original chart and correlated fibres.
+    void test_mp_public_interval_conditioning() {
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType h(0.03125_x);
+        const auto time = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
+        const auto parameter = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + parameter});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
+            const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
+            const B one(1u, precision), two(2u, precision), shift(delta);
+            const auto id = M::identity(chart, exact);
+            const ValidatedVectorMultivariateFunctionPatch mapping(M({id.get(0u) + two + shift}));
+            const ValidatedScalarMultivariateFunctionPatch clock(id.get(0u) + one + shift);
+            const ValidatedVectorMultivariateFunctionPatch parameters(M({-id.get(0u) + one + shift}));
+            TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            solver.set_function_factory(factory);
+            const FloatMP limit(0.0009765625_x, precision);
+            const auto request = ValidatedIntegrationRequest::with_conditioning(
+                field, mapping, clock, parameters, suggest(h));
+            const auto first = solver.step_native(request, limit);
+            const auto next_clock = first.endpoint_clock_map(clock);
+            const auto* native_clock = dynamic_cast<const S*>(next_clock.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native_clock != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native_clock->precision(), precision);
+            const auto second = solver.step_native(ValidatedIntegrationRequest::with_conditioning(
+                field, first, next_clock, parameters, suggest(h)), limit);
+            for (const auto* result : {&first, &second}) {
+                ARIADNE_TESTING_PROVE(!result->has_affine_continuation());
+                ARIADNE_TESTING_PROVE(!result->has_explicit_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->constant_parameter_domain(), ExactBoxType(0u));
+                ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), StepSizeType(0u));
+                ARIADNE_TESTING_REQUIRE(result->parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
+                ARIADNE_TESTING_PROVE(result->time_step() > StepSizeType(0u));
+                ARIADNE_TESTING_PROVE(result->time_step() <= h);
+                const auto before = result == &first ? StepSizeType(0u) : first.time_step();
+                const auto check = [&](const ValidatedVectorMultivariateFunctionPatch& patch, const StepSizeType& elapsed) {
+                    const auto* native = dynamic_cast<const M*>(patch.raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(native != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+                    for (const auto& a : {chart[0u].lower_bound(), chart[0u].upper_bound()}) {
+                        const B u(Dyadic(a), precision), duration(elapsed, precision);
+                        const auto value = (*native)(Vector<B>{u})[0u];
+                        const B expected = u + two + shift + (two + shift + shift)*duration + hlf(sqr(duration));
+                        ARIADNE_TESTING_PROVE(refines(expected, value));
+                        ARIADNE_TESTING_PROVE(sub(up, value.upper_raw(), value.lower_raw()) <
+                            FloatMP(0.00390625_x, precision));
+                    }
+                };
+                check(result->evolve_model(), before + result->time_step());
+                const auto middle = hlf(result->time_step());
+                const auto sections = result->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const auto& section : sections) check(section, before + middle);
+            }
+            const auto other = MultiplePrecision(precision.bits() == 128u ? 256_bits : 128_bits);
+            const auto wrong = M::identity(chart, TrivialSweeper<FloatMP>(other));
+            const ValidatedVectorMultivariateFunctionPatch wrong_parameters(M({wrong.get(0u)}));
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                solver.step_native(ValidatedIntegrationRequest::with_conditioning(
+                    field, mapping, clock, wrong_parameters, suggest(h)), limit));
+            const auto wrong_limit = FloatMP(0.0009765625_x, other);
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver.step_native(request, wrong_limit));
+        }
+    }
+
     void test_mp_public_affine_conditioning() { check_mp_public_affine_conditioning(false); }
     void test_mp_public_affine_symbolic_conditioning() { check_mp_public_affine_conditioning(true); }
 
@@ -11002,6 +11077,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_coordinated_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_prescribed_tube);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_interval_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_conditioning);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);
