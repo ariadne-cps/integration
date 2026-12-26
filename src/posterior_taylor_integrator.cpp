@@ -54,14 +54,14 @@ using IntegrationDetail::residual_lipschitz;
 template<class Raw>
 Raw patch_radius(const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& patch,
                  const std::optional<ExactBoxType>& observation = std::nullopt) {
-    using X = Bounds<Raw>;
+    using NativeBounds = Bounds<Raw>;
     const auto precision = patch.precision();
     const auto enclosure = observation
         ? patch.range(*observation, BoundingMethod::Bernstein, 0u)
         : patch.range();
     Raw radius(0u, precision);
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
-        const X value = cast_singleton(enclosure[i]);
+        const NativeBounds value = cast_singleton(enclosure[i]);
         if (value.precision() != precision || !finite_interval(value)) {
             throw FlowTimeStepException("Nonfinite or incompatible Taylor posterior patch range");
         }
@@ -77,14 +77,14 @@ Raw patch_radius(const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& patc
 template<class Raw>
 Vector<Bounds<Raw>> expanded_candidate(const ValidatedVectorMultivariateTaylorFunctionModel<Raw>& patch,
     const Raw& radius, const std::optional<ExactBoxType>& observation = std::nullopt) {
-    using X = Bounds<Raw>;
+    using NativeBounds = Bounds<Raw>;
     const auto precision = patch.precision();
     if (radius.precision() != precision) throw std::invalid_argument("Posterior radius precision mismatch");
     const auto enclosure = observation
         ? patch.range(*observation, BoundingMethod::Bernstein, 0u) : patch.range();
-    Vector<X> result(patch.result_size(), precision);
+    Vector<NativeBounds> result(patch.result_size(), precision);
     for (SizeType i = 0u; i != patch.result_size(); ++i) {
-        const X value = cast_singleton(enclosure[i]) + X(-radius, radius);
+        const NativeBounds value = cast_singleton(enclosure[i]) + NativeBounds(-radius, radius);
         if (value.precision() != precision || !finite_interval(value))
             throw FlowTimeStepException("Nonfinite Taylor posterior trial domain");
         result.set(i, value);
@@ -104,9 +104,9 @@ ValidatedVectorMultivariateTaylorFunctionModel<Raw> taylor_candidate(const Valid
                    const ExactBoxType& parameters, const StepSizeType& initial_time,
                    const StepSizeType& duration, DegreeType spatial_degree,
                    DegreeType temporal_degree, typename Raw::PrecisionType precision) {
-    using X = Bounds<Raw>;
-    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
-    using S = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
+    using NativeBounds = Bounds<Raw>;
+    using NativeVectorModel = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using NativeScalarModel = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
     const auto coefficients = [&]() {
         if constexpr (std::is_same_v<Raw, FloatDP>)
             return graded_flow_residual_coefficients(field, zero_linear, initial, parameters,
@@ -119,16 +119,16 @@ ValidatedVectorMultivariateTaylorFunctionModel<Raw> taylor_candidate(const Valid
     const SizeType n = initial.dimension();
     const SizeType time_index = domain.dimension();
     const Sweeper<Raw> sweeper = TrivialSweeper<Raw>(precision);
-    const auto identity = time_index == n ? P::identity(domain, sweeper)
-                                          : P::projection(domain, range(0u, n), sweeper);
+    const auto identity = time_index == n ? NativeVectorModel::identity(domain, sweeper)
+                                          : NativeVectorModel::projection(domain, range(0u, n), sweeper);
     const IntervalDomainType time_domain(StepSizeType(0u), duration);
     const auto embedded = embed(identity, time_domain);
-    const auto time = S::coordinate(embedded.domain(), time_index, sweeper);
-    const auto unit_time = time / X(duration, precision);
+    const auto time = NativeScalarModel::coordinate(embedded.domain(), time_index, sweeper);
+    const auto unit_time = time / NativeBounds(duration, precision);
     auto integrated = embed(coefficients.back(), time_domain);
     for (SizeType j = coefficients.size() - 1u; j != 0u; --j) {
         integrated = embed(coefficients[j - 1u], time_domain) +
-                     (unit_time / X(static_cast<unsigned>(j + 1u), precision)) * integrated;
+                     (unit_time / NativeBounds(static_cast<unsigned>(j + 1u), precision)) * integrated;
     }
     auto candidate = embedded + time * integrated;
     if (!is_finite(candidate.error().raw())) {
@@ -147,19 +147,19 @@ ValidatedVectorMultivariateTaylorFunctionModel<Raw> field_on_candidate(
     const ValidatedVectorMultivariateFunction& field, ValidatedVectorMultivariateTaylorFunctionModel<Raw> candidate,
     const StepSizeType& initial_time, SizeType parameter_count,
     bool timed, const Sweeper<Raw>& evaluation_sweeper) {
-    using X = Bounds<Raw>;
-    using S = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
+    using NativeBounds = Bounds<Raw>;
+    using NativeScalarModel = ValidatedScalarMultivariateTaylorFunctionModel<Raw>;
     candidate.set_properties(evaluation_sweeper);
     if (!timed) {
         return compose(field, candidate);
     }
     const auto domain = candidate.domain();
     const SizeType n = candidate.result_size();
-    const auto clock = S::coordinate(domain, n + parameter_count, evaluation_sweeper) +
-                       X(initial_time, evaluation_sweeper.precision());
+    const auto clock = NativeScalarModel::coordinate(domain, n + parameter_count, evaluation_sweeper) +
+                       NativeBounds(initial_time, evaluation_sweeper.precision());
     auto arguments = join(candidate, clock);
     for (SizeType j = 0u; j != parameter_count; ++j) {
-        arguments = join(arguments, S::coordinate(domain, n + j, evaluation_sweeper));
+        arguments = join(arguments, NativeScalarModel::coordinate(domain, n + j, evaluation_sweeper));
     }
     return compose(field, arguments);
 }
@@ -241,8 +241,8 @@ IntegrationDetail::TypedPosteriorFlowEvidence<Raw> prepare_native_posterior_flow
     const StepSizeType& initial_time, const ExactBoxType& parameters,
     bool timed, const Raw& limit, DegreeType spatial_degree,
     DegreeType temporal_degree) {
-    using X = Bounds<Raw>;
-    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using NativeBounds = Bounds<Raw>;
+    using NativeVectorModel = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
     const auto precision = limit.precision();
     if (!is_finite(limit) || !(limit > Raw(0u, precision)) ||
         spatial_degree == 0u || temporal_degree == 0u)
@@ -255,8 +255,8 @@ IntegrationDetail::TypedPosteriorFlowEvidence<Raw> prepare_native_posterior_flow
         !(duration > StepSizeType(0u))) {
         throw std::invalid_argument("Taylor posterior field does not match state, time and parameters");
     }
-    const Raw trial_radius = (X(limit) * X(3u, precision) / X(4u, precision)).lower_raw();
-    const X h(duration, precision), half(hlf(duration), precision);
+    const Raw trial_radius = (NativeBounds(limit) * NativeBounds(3u, precision) / NativeBounds(4u, precision)).lower_raw();
+    const NativeBounds h(duration, precision), half(hlf(duration), precision);
     // The function domain is DP even when the polynomial is MP. Test
     // the domain and its scaled derivative radius separately from native arithmetic.
     const FloatDP domain_end(duration, down, dp), domain_radius(hlf(duration), down, dp);
@@ -269,16 +269,16 @@ IntegrationDetail::TypedPosteriorFlowEvidence<Raw> prepare_native_posterior_flow
     }
     const ExactBoxType argument_domain = np == 0u ? initial : product(initial, parameters);
     for (SizeType j = 0u; j != argument_domain.dimension(); ++j) {
-        if (!finite_interval(X(Dyadic(argument_domain[j].lower_bound()), Dyadic(argument_domain[j].upper_bound()), precision))) {
+        if (!finite_interval(NativeBounds(Dyadic(argument_domain[j].lower_bound()), Dyadic(argument_domain[j].upper_bound()), precision))) {
             throw std::invalid_argument("Nonfinite Taylor posterior argument domain");
         }
     }
-    const Matrix<X> zero_linear(n, n, X(0u, precision));
-    P candidate = taylor_candidate<Raw>(field, zero_linear, initial, parameters,
+    const Matrix<NativeBounds> zero_linear(n, n, NativeBounds(0u, precision));
+    NativeVectorModel candidate = taylor_candidate<Raw>(field, zero_linear, initial, parameters,
                                    initial_time, duration, spatial_degree, temporal_degree, precision);
     const Sweeper<Raw> exact_sweeper = TrivialSweeper<Raw>(precision);
-    const P identity = np == 0u ? P::identity(argument_domain, exact_sweeper)
-                                : P::projection(argument_domain, range(0u, n), exact_sweeper);
+    const NativeVectorModel identity = np == 0u ? NativeVectorModel::identity(argument_domain, exact_sweeper)
+                                : NativeVectorModel::projection(argument_domain, range(0u, n), exact_sweeper);
     auto initial_defect = partial_evaluate(candidate, time_index, StepSizeType(0u)) - identity;
 
     // Differentiation is valid because candidate denotes a selected exact
@@ -300,7 +300,7 @@ template<class Raw>
 std::optional<Raw> native_posterior_flow_radius(
     const IntegrationDetail::TypedPosteriorFlowEvidence<Raw>& candidate,
     const std::optional<ExactBoxType>& observation) {
-    using X = Bounds<Raw>;
+    using NativeBounds = Bounds<Raw>;
     const auto precision = candidate.limit.precision();
     const SizeType n = candidate.point.result_size();
     std::optional<ExactBoxType> tube_observation;
@@ -323,20 +323,20 @@ std::optional<Raw> native_posterior_flow_radius(
         if (candidate.timed) {
             // The clock endpoints are exact dyadics, embedded outward
             // directly in the selected precision (not through binary64).
-            Vector<X> parameters(candidate.parameters.dimension(), precision);
+            Vector<NativeBounds> parameters(candidate.parameters.dimension(), precision);
             for (SizeType j = 0u; j != parameters.size(); ++j)
-                parameters.set(j, X(Dyadic(candidate.parameters[j].lower_bound()),
+                parameters.set(j, NativeBounds(Dyadic(candidate.parameters[j].lower_bound()),
                                     Dyadic(candidate.parameters[j].upper_bound()), precision));
             if constexpr (std::is_same_v<Raw, FloatDP>) {
                 const auto time = IntegrationDetail::outward_time_domain(candidate.initial_time,
                     candidate.initial_time + candidate.duration);
                 jacobian_box = join(state_box, cast_singleton(time), parameters);
             } else {
-                const X clock(candidate.initial_time, candidate.initial_time + candidate.duration, precision);
+                const NativeBounds clock(candidate.initial_time, candidate.initial_time + candidate.duration, precision);
                 jacobian_box = join(state_box, clock, parameters);
             }
         }
-        const Matrix<X> zero_linear(n, n, X(0u, precision));
+        const Matrix<NativeBounds> zero_linear(n, n, NativeBounds(0u, precision));
         const auto eta = residual_lipschitz<Raw>(candidate.field, jacobian_box, zero_linear, precision);
         if (!eta.has_value()) {
             throw FlowTimeStepException("Inconclusive Taylor posterior Jacobian");
@@ -345,9 +345,9 @@ std::optional<Raw> native_posterior_flow_radius(
         // The original Picard correction proof, now with domain-sensitive
         // defect and state-Jacobian evidence before the uniform remainder.
         // T(e)(s)=x0-p(0)+int_0^s(f(p+e)-p')dv; B=E0+hD, Q=h*eta.
-        const X h(candidate.duration, precision);
-        const X b = X(initial_defect) + h * X(defect);
-        const X q = h * X(eta.value());
+        const NativeBounds h(candidate.duration, precision);
+        const NativeBounds b = NativeBounds(initial_defect) + h * NativeBounds(defect);
+        const NativeBounds q = h * NativeBounds(eta.value());
         if (!finite_interval(b) || !finite_interval(q)) {
             throw FlowTimeStepException("Nonfinite Taylor posterior correction bounds");
         }

@@ -980,9 +980,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
     ExponentialResidualConstruction construction, ExponentialGradedCandidatePolicy graded_policy,
     unsigned defect_order, bool compress_output) {
     using namespace IntegrationDetail;
-    using X = Bounds<Raw>;
-    using P = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
-    using Maps = TypedNativeParameterAdditiveMaps<P>;
+    using NativeBounds = Bounds<Raw>;
+    using NativeVectorModel = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    using Maps = TypedNativeParameterAdditiveMaps<NativeVectorModel>;
     using Envelope = TypedNativeParameterErrorEnvelope<Raw>;
     const auto precision = limit.precision();
     const NativeExponentialKernel<Raw> kernel{precision};
@@ -992,8 +992,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
     const unsigned first_iteration = graded && forcing_degree != 0u &&
         graded_policy == ExponentialGradedCandidatePolicy::GRADED_ONLY ? 1u : 0u;
     const SizeType candidate_count = SizeType(iterations - first_iteration) + 1u;
-    const Raw reference_limit = (X(limit) / X(8u, precision)).lower_raw();
-    const Raw trial_radius = (X(limit) * X(3u, precision) / X(4u, precision)).lower_raw();
+    const Raw reference_limit = (NativeBounds(limit) / NativeBounds(8u, precision)).lower_raw();
+    const Raw trial_radius = (NativeBounds(limit) * NativeBounds(3u, precision) / NativeBounds(4u, precision)).lower_raw();
     const auto evaluation_degree = static_cast<DegreeType>(defect_order == 0u
         ? static_cast<unsigned>(spatial_degree.value()) + static_cast<unsigned>(slab_degree.value())
         : defect_order);
@@ -1001,12 +1001,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
         ValidatedVectorMultivariateFunction field;
         ValidatedVectorMultivariateFunctionPatch mapping;
         EquationCoordinates coordinates;
-        Matrix<X> linear;
-        std::vector<P> forcing;
+        Matrix<NativeBounds> linear;
+        std::vector<NativeVectorModel> forcing;
         ValidatedIntegrationStep reference;
-        std::vector<P> defects;
+        std::vector<NativeVectorModel> defects;
         Maps local;
-        const P& point() const { return local.reaches.front(); }
+        const NativeVectorModel& point() const { return local.reaches.front(); }
         const Maps& native_maps() const { return local; }
         const StepSizeType& time_step() const { return reference.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
@@ -1039,9 +1039,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
                 return std::nullopt;
         } else {
             if (native_mp_supplied_flow_tube(chart, precision)) {
-                Vector<X> initial(n, precision);
+                Vector<NativeBounds> initial(n, precision);
                 for (SizeType i = 0u; i != n; ++i)
-                    initial.set(i, X(Dyadic(chart.initial[i].lower_bound()), Dyadic(chart.initial[i].upper_bound()), precision));
+                    initial.set(i, NativeBounds(Dyadic(chart.initial[i].lower_bound()), Dyadic(chart.initial[i].upper_bound()), precision));
                 if (!native_mp_supplied_flow_tube_contains(chart, initial)) return std::nullopt;
             }
         }
@@ -1072,7 +1072,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
         // Retain a numerical predecessor even when its nonlinear proof fails.
         if (!graded && proposal_index + 1u < candidate_count) previous_reference = reference;
         const Sweeper<Raw> evaluation_sweeper = GradedSweeper<Raw>(precision, evaluation_degree);
-        std::vector<P> defects, reaches;
+        std::vector<NativeVectorModel> defects, reaches;
         for (const auto& patch : reference.reach_models()) {
             const auto& native = kernel.native_reference(patch);
             defects.push_back(kernel.prepare_reference_defect(field, linear, forcing, native,
@@ -1096,7 +1096,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
     };
     const OrdinaryAdditiveLayout layout{true, true, StepSizeType(minimum_step.value()), 64u, false};
     const auto compression = compress_output
-        ? std::optional(TypedNativeParameterOutputCompression<Raw>{(X(limit)/X(1024u, precision)).lower_raw(), limit})
+        ? std::optional(TypedNativeParameterOutputCompression<Raw>{(NativeBounds(limit)/NativeBounds(1024u, precision)).lower_raw(), limit})
         : std::nullopt;
     if constexpr (std::is_same_v<Raw, FloatDP>) {
         const auto evaluate = [certify](const Candidate& candidate, const ExactBoxType& leaf,
@@ -1110,8 +1110,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_exponen
         return make_ordinary_additive_producer<Candidate, Envelope, Raw>(limit,
             std::move(prepare), evaluate, candidate_count, false, true, nullptr, layout, compression);
     } else {
-        const auto evaluate = [certify, precision](const Candidate& candidate, const typename P::RangeType& states,
-            const typename P::RangeType& parameters) {
+        const auto evaluate = [certify, precision](const Candidate& candidate, const typename NativeVectorModel::RangeType& states,
+            const typename NativeVectorModel::RangeType& parameters) {
             // DP is only the outward restriction domain of the fixed reference.
             // Every range, Jacobian, correction and budget remains native.
             return certify(candidate, product(outward_function_chart(states, precision),
