@@ -58,6 +58,98 @@ std::optional<NumericalCandidateHandle> generate_with_prepared_bound(
         bounded ? *bounded : fixed, slot, previous, physical, factory_projection);
 }
 
+//! \brief Attempt-local evidence and completion restart policy shared by DP/MP.
+//! \details Only a typed accuracy rejection can trigger retuning. Optional
+//! compression and recombination restore original evidence before retry.
+template<class Raw, class Candidate, class Trials>
+struct PreparedCoordinatedCompletion {
+    using Fresh = TypedNativeParameterFreshEvidence<Raw>;
+    using Envelope = TypedNativeParameterErrorEnvelope<Raw>;
+    Candidate* candidate;
+    Trials& trials;
+    std::optional<Envelope> errors;
+    std::optional<CompositionAccuracyExceeded> failure;
+    std::shared_ptr<const Fresh> compression_source;
+
+    void reset_attempt() {
+        candidate->clear_completion_evidence();
+        trials.record_proposal();
+    }
+
+    void before_assembly() {
+        if (candidate == nullptr) return;
+        reset_attempt();
+        failure.reset();
+        errors.reset();
+    }
+
+    void after_assembly(const TypedNativeParameterStepMaps<Raw>& maps,
+                        const TypedNumericalCovering<Raw>& covering) {
+        compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
+        if (candidate != nullptr)
+            errors = covering_parameter_errors(covering,
+                [](const TypedNumericalCertificate<Raw>& certificate) { return certificate.errors; });
+    }
+
+    template<class Operation>
+    bool complete_trial(ValidatedIntegrationStep& tentative, const Operation& operation) {
+        if (candidate == nullptr) return operation();
+        try {
+            if (!errors) throw std::logic_error("Missing coordinated covering evidence");
+            candidate->inspect_local_errors(tentative.time_step(), errors->reach, errors->endpoint);
+            return operation();
+        } catch (const CompositionAccuracyExceeded& rejected) {
+            failure = rejected;
+            return false;
+        }
+    }
+
+    void prepare_compression(const Fresh& compressed) {
+        if (candidate == nullptr) return;
+        ++candidate->attempt.output_compression_trials;
+        errors = typed_native_additive_error_envelope(compressed.points, compressed.correction);
+        if (!errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
+    }
+
+    void rollback_compression(const std::optional<Envelope>& original_errors, bool attempted) {
+        errors = original_errors;
+        failure.reset();
+        if (attempted && candidate != nullptr) {
+            ++candidate->attempt.output_compression_fallbacks;
+            reset_attempt();
+        }
+    }
+
+    SizeType maximum_restarts() const {
+        return candidate ? SizeType(candidate->configuration.local->retry_limit +
+                                    candidate->configuration.retry_limit) : SizeType(0u);
+    }
+
+    //! \brief Replace a producer only after all old candidates/proofs left scope.
+    template<class Producer, class Tuned, class Retune, class Make, class Limit>
+    std::optional<TypedNativeParameterRestartPlan<Raw>> restart(
+        const StepSizeType& duration, bool temporal_retry_available,
+        const StepSizeType& minimum, const StepSizeType& producer_minimum, SizeType temporal_limit,
+        Producer& producer, Tuned& tuned, const Retune& retune, const Make& make, const Limit& limit) {
+        if (!failure) return std::nullopt;
+        auto cap = duration;
+        if (!trials.retry_at_boundary(*failure, cap, minimum, temporal_retry_available))
+            throw *failure;
+        auto replacement = retune();
+        auto next = make(replacement);
+        if (!next || next->minimum_duration() != producer_minimum ||
+            next->maximum_temporal_retries() != temporal_limit)
+            throw std::logic_error("Retuning changed the native temporal contract");
+        producer = std::move(next); // destroy old producer before its clone
+        tuned = std::move(replacement);
+        failure.reset();
+        errors.reset();
+        trials.record_proposal();
+        return TypedNativeParameterRestartPlan<Raw>{cap, limit(), producer->candidate_count(),
+                                                   producer->strict_maximum_error()};
+    }
+};
+
 } // namespace IntegrationDetail
 
 std::unique_ptr<IntegrationDetail::NumericalProducer> IntegratorBase::_numerical_producer() const {
@@ -81,13 +173,33 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
         const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh,
     const std::function<std::optional<IntegrationDetail::TypedPreparedFlowBounds<FloatMP>>(
         const StepSizeType&)>& prepare_bound,
-    const IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatMP>* proposal) const {
+    const IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatMP>* proposal,
+    IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* coordinated) const {
     using namespace IntegrationDetail;
-    // The prepared geometry and carried state remain on the original solver.
-    // The private retuned clone outlives the producer and its candidates.
-    auto tuned = proposal ? retune_native_mp_producer(*this, native_limit, *proposal)
-                          : NativeMPProducerTrial{nullptr, native_limit};
-    auto producer = (tuned.solver ? *tuned.solver : *this)._mp_numerical_producer(tuned.limit);
+    using Raw = FloatMP;
+    const auto& request = prepared.numerical();
+    std::optional<TypedNativeLocalAccuracyProposal<Raw>> initial;
+    if (coordinated != nullptr) {
+        if (proposal != nullptr || !coordinated->configuration.local ||
+            coordinated->configuration.targets.reach || coordinated->configuration.targets.endpoint)
+            throw std::invalid_argument("Prepared native MP controller presently requires local-only accuracy");
+        validate_coordinated_accuracy_precision(coordinated->configuration, native_limit.precision());
+        initial = coordinated->initial_proposal(native_mp_local_accuracy_baseline(*this, native_limit),
+            native_limit.precision());
+    }
+    NativeCoordinatedTrials<Raw> trials(coordinated, request.step_size_is_maximum(),
+        StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()), std::move(initial));
+    trials.record_proposal();
+    const auto retune = [&]() {
+        const auto* active = trials.proposal() ? &*trials.proposal() : proposal;
+        return active ? retune_native_mp_producer(*this, native_limit, *active)
+                      : NativeMPProducerTrial{nullptr, native_limit};
+    };
+    const auto make = [&](const NativeMPProducerTrial& trial) {
+        return (trial.solver ? *trial.solver : *this)._mp_numerical_producer(trial.limit);
+    };
+    auto tuned = retune();
+    auto producer = make(tuned);
     if (!producer)
         throw std::invalid_argument("Native MP numerical producer is not available for this integrator");
     std::optional<TypedPreparedFlowBounds<FloatMP>> prepared_bound;
@@ -96,45 +208,61 @@ ValidatedIntegrationStep IntegratorBase::_accept_mp_producer(
         return generate_with_prepared_bound(*producer, prepared, fixed, slot, previous,
             prepare_bound, prepared_bound);
     };
-    std::shared_ptr<const TypedNativeParameterFreshEvidence<FloatMP>> compression_source;
-    const auto after_assembly = [&](const auto& maps, const auto&) {
-        compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
+    PreparedCoordinatedCompletion<Raw, TypedNativeCoordinatedAccuracyCandidate<Raw>,
+        NativeCoordinatedTrials<Raw>> completion{coordinated, trials};
+    const auto before_assembly = [&] { completion.before_assembly(); };
+    const auto after_assembly = [&](const auto& maps, const auto& covering) {
+        completion.after_assembly(maps, covering);
     };
-    using Fresh = TypedNativeParameterFreshEvidence<FloatMP>;
+    using Fresh = TypedNativeParameterFreshEvidence<Raw>;
     const auto finish_optional = [&](ValidatedIntegrationStep& tentative, const Fresh* original_fresh) {
-        return complete_with_optional_native_compression<FloatMP>(tentative, original_fresh,
-            compression_source.get(), prepared.numerical(),
-            prepared.numerical().has_state_bound_constraint() && !_affine_configuration,
+        const auto original_errors = completion.errors;
+        return complete_with_optional_native_compression<Raw>(tentative, original_fresh,
+            completion.compression_source.get(), request,
+            request.has_state_bound_constraint() && !_affine_configuration,
             [&](const auto& original, const auto& fresh) {
                 ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
-                return compressed_native_output_maps(original, fresh, prepared.numerical(),
-                    prepared.native_symbolic_state<FloatMP>().get(), prepared.conditioning());
+                return compressed_native_output_maps(original, fresh, request,
+                    prepared.native_symbolic_state<Raw>().get(), prepared.conditioning());
             },
-            [&](auto& compressed, const auto&) {
+            [&](auto& compressed, const auto& fresh) {
                 compressed._parameter_partition = tentative._parameter_partition;
+                completion.prepare_compression(fresh);
             },
-            [](bool) {},
+            [&](bool attempted) { completion.rollback_compression(original_errors, attempted); },
             [&](auto& value, const Fresh* evidence) {
-                if (!complete_fresh) return true;
-                if (evidence == nullptr)
-                    throw std::logic_error("Native MP completion lost its fresh evidence");
-                return complete_fresh(value, *evidence);
+                return completion.complete_trial(value, [&] {
+                    if (!complete_fresh) return true;
+                    if (evidence == nullptr)
+                        throw std::logic_error("Native MP completion lost its fresh evidence");
+                    return complete_fresh(value, *evidence);
+                });
             });
     };
-    const auto minimum = _affine_numerical_retry_floor(producer->minimum_duration());
+    const auto producer_minimum = producer->minimum_duration();
+    const auto temporal_limit = producer->maximum_temporal_retries();
+    const auto minimum = _affine_numerical_retry_floor(producer_minimum);
+    const auto limit = [&] { return producer->maximum_error(); };
+    const TypedNativeParameterRestartPolicy<Raw> restart{completion.maximum_restarts(),
+        [&](const StepSizeType& duration, bool temporal_retry_available) {
+            return completion.restart(duration, temporal_retry_available, minimum, producer_minimum,
+                temporal_limit, producer, tuned, retune, make, limit);
+        }};
     if (complete_fresh) {
         const std::function<bool(ValidatedIntegrationStep&, const Fresh&)> finish =
             [&](ValidatedIntegrationStep& tentative, const Fresh& fresh) {
                 return finish_optional(tentative, &fresh);
             };
-        return this->_accept_prepared_producer<FloatMP>(prepared, producer, minimum,
-            producer->maximum_error(), generate, [] {}, after_assembly, {}, nullptr, finish);
+        return this->_accept_prepared_producer<Raw>(prepared, producer, minimum,
+            limit(), generate, before_assembly, after_assembly, {}, nullptr, finish,
+            coordinated ? &restart : nullptr);
     }
     const auto finish = [&](ValidatedIntegrationStep& tentative) {
         return finish_optional(tentative, nullptr);
     };
-    return this->_accept_prepared_producer<FloatMP>(prepared, producer, minimum,
-        producer->maximum_error(), generate, [] {}, after_assembly, finish);
+    return this->_accept_prepared_producer<Raw>(prepared, producer, minimum,
+        limit(), generate, before_assembly, after_assembly, finish, nullptr, {},
+        coordinated ? &restart : nullptr);
 }
 
 ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const IntegrationDetail::PreparedNumericalStep& prepared,
@@ -191,38 +319,11 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         return generate_with_prepared_bound(*producer, prepared, fixed, proposal_index, previous,
             prepare_bound, prepared_bound, factory_projection ? &*factory_projection : nullptr);
     };
-    std::optional<NativeParameterErrorEnvelope> local_errors;
-    std::optional<CompositionAccuracyExceeded> completion_failure;
-    std::shared_ptr<const NativeParameterFreshEvidence> compression_source;
-    const auto before_assembly = [&] {
-        if (coordinated != nullptr) {
-            // Every covering, including recombination rollback, is a new
-            // completion. Do not mix its records or samples with the previous one.
-            coordinated->clear_completion_evidence();
-            trials.record_proposal();
-            completion_failure.reset();
-            local_errors.reset();
-        }
-    };
+    PreparedCoordinatedCompletion<FloatDP, CoordinatedAccuracyCandidate, CoordinatedNativeTrials>
+        completion{coordinated, trials};
+    const auto before_assembly = [&] { completion.before_assembly(); };
     const auto after_assembly = [&](const NativeParameterStepMaps& maps, const NumericalCovering& covering) {
-        compression_source = maps.fresh && maps.fresh->output_compression ? maps.fresh : nullptr;
-        if (coordinated != nullptr) {
-            local_errors = covering_parameter_errors(covering,
-                [](const NumericalCertificate& certificate) { return certificate.errors; });
-        }
-    };
-    // Translate only the controller's typed accuracy rejection at the
-    // completion boundary. The native driver can first restore the children
-    // or exhaust its remaining proposal slots. Other exceptions propagate.
-    const auto complete_trial = [&](ValidatedIntegrationStep& tentative, const auto& operation) {
-        try {
-            if (!local_errors) throw std::logic_error("Missing coordinated covering evidence");
-            coordinated->inspect_local_errors(tentative.time_step(), local_errors->reach, local_errors->endpoint);
-            return operation();
-        } catch (const CompositionAccuracyExceeded& failure) {
-            completion_failure = failure;
-            return false;
-        }
+        completion.after_assembly(maps, covering);
     };
     auto finish = complete;
     auto finish_fresh = complete_fresh;
@@ -230,7 +331,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         if (controlled_composition) {
             finish = {};
             finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
-                return complete_trial(tentative, [&] {
+                return completion.complete_trial(tentative, [&] {
                     tentative = prepared.symbolic_state() != nullptr
                         ? PreparedSymbolicComposition::complete_controlled(tentative, fresh, *prepared.symbolic_state(),
                             request.constant_parameter_domain(), prepared.conditioning(), *coordinated)
@@ -240,11 +341,11 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             };
         } else if (complete_fresh) {
             finish_fresh = [&](ValidatedIntegrationStep& tentative, const NativeParameterFreshEvidence& fresh) {
-                return complete_trial(tentative, [&] { return complete_fresh(tentative, fresh); });
+                return completion.complete_trial(tentative, [&] { return complete_fresh(tentative, fresh); });
             };
         } else {
             finish = [&](ValidatedIntegrationStep& tentative) {
-                return complete_trial(tentative, [&] { return !complete || complete(tentative); });
+                return completion.complete_trial(tentative, [&] { return !complete || complete(tentative); });
             };
         }
     }
@@ -255,9 +356,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
     const auto finish_optional = [&](ValidatedIntegrationStep& tentative,
                                      const NativeParameterFreshEvidence* fresh,
                                      const auto& operation) {
-        const auto original_errors = local_errors;
+        const auto original_errors = completion.errors;
         return complete_with_optional_native_compression<FloatDP>(tentative, fresh,
-            compression_source.get(), request, request.has_state_bound_constraint() && !_affine_configuration,
+            completion.compression_source.get(), request, request.has_state_bound_constraint() && !_affine_configuration,
             [&](const auto& original, const auto& source) {
                 ExponentialProfileTimer timer(ExponentialProfileStage::OutputCompression);
                 return compressed_native_output_maps(original, source, request,
@@ -265,22 +366,9 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
             },
             [&](auto& compressed, const auto& compressed_fresh) {
                 compressed._parameter_partition = tentative._parameter_partition;
-                if (coordinated != nullptr) {
-                    ++coordinated->attempt.output_compression_trials;
-                    local_errors = native_additive_error_envelope(compressed_fresh.points,
-                        compressed_fresh.correction);
-                    if (!local_errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
-                }
+                completion.prepare_compression(compressed_fresh);
             },
-            [&](bool attempted) {
-                local_errors = original_errors;
-                completion_failure.reset();
-                if (attempted && coordinated != nullptr) {
-                    ++coordinated->attempt.output_compression_fallbacks;
-                    coordinated->clear_completion_evidence();
-                    trials.record_proposal();
-                }
-            }, operation);
+            [&](bool attempted) { completion.rollback_compression(original_errors, attempted); }, operation);
     };
     if (finish_fresh) {
         const auto original_finish = finish_fresh;
@@ -309,29 +397,14 @@ ValidatedIntegrationStep IntegratorBase::_accept_numerical_producer(const Integr
         }
         return std::nullopt;
     };
-    const NativeParameterRestartPolicy restart{
-        coordinated != nullptr ? SizeType(coordinated->configuration.local->retry_limit +
-                                           coordinated->configuration.retry_limit) : SizeType(0u),
-        [&](const StepSizeType& duration, bool temporal_retry_available) -> std::optional<NativeParameterRestartPlan> {
-            if (!completion_failure) return std::nullopt;
-            auto cap = duration;
-            if (!trials.retry_at_boundary(*completion_failure, cap, minimum, temporal_retry_available))
-                throw *completion_failure;
-            // All old candidates and proofs have already left scope. Rebuild
-            // even for a shorter-duration retry so the producer's proposal
-            // cursor cannot retain data from the rejected transaction.
-            auto replacement = trials.retuned_clone(*this);
-            auto next = replacement ? replacement->_numerical_producer() : _numerical_producer();
-            if (!next || next->minimum_duration() != producer_minimum ||
-                next->maximum_temporal_retries() != temporal_limit)
-                throw std::logic_error("Retuning changed the native temporal contract");
-            producer = std::move(next); // destroy old producer before its clone
-            tuned = std::move(replacement);
-            completion_failure.reset();
-            local_errors.reset();
-            trials.record_proposal();
-            return NativeParameterRestartPlan{cap, native_limit(), producer->candidate_count(),
-                                              producer->strict_maximum_error()};
+    const NativeParameterRestartPolicy restart{completion.maximum_restarts(),
+        [&](const StepSizeType& duration, bool temporal_retry_available) {
+            return completion.restart(duration, temporal_retry_available, minimum, producer_minimum,
+                temporal_limit, producer, tuned,
+                [&] { return trials.retuned_clone(*this); },
+                [&](const auto& replacement) {
+                    return replacement ? replacement->_numerical_producer() : _numerical_producer();
+                }, native_limit);
         }};
     return _accept_prepared_producer<FloatDP>(prepared, producer, minimum, native_limit(),
         generate, before_assembly, after_assembly, finish, nullptr,

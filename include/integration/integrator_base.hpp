@@ -59,6 +59,7 @@ using NativeParameterRestartPolicy = TypedNativeParameterRestartPolicy<FloatDP>;
 struct NumericalProducerTestAccess;
 struct CoordinatedAccuracyCandidate;
 template<class Raw> struct TypedNativeLocalAccuracyProposal;
+template<class Raw> struct TypedNativeCoordinatedAccuracyCandidate;
 
 //! \brief Fixed trial tube in numerical coordinates, with optional directly
 //! certified physical enclosure of the same initial trajectories.
@@ -396,7 +397,8 @@ class IntegratorBase : public IntegratorInterface {
             const IntegrationDetail::TypedNativeParameterFreshEvidence<FloatMP>&)>& complete_fresh = {},
         const std::function<std::optional<IntegrationDetail::TypedPreparedFlowBounds<FloatMP>>(
             const StepSizeType&)>& prepare_bound = {},
-        const IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatMP>* proposal = nullptr) const;
+        const IntegrationDetail::TypedNativeLocalAccuracyProposal<FloatMP>* proposal = nullptr,
+        IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* coordinated = nullptr) const;
 
     //! \brief Shared method, affine configuration and caller retry floor.
     StepSizeType _affine_numerical_retry_floor(const StepSizeType& method_floor) const;

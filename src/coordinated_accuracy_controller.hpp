@@ -636,6 +636,54 @@ struct CoordinatedAccuracyCandidate {
                         std::optional<LocalAccuracyProposal>& proposal);
 };
 
+//! \brief Borrowed native configuration, accepted history and mutable attempt.
+//! \details The owner alone may publish history after a complete result.
+//! Prepared acceptance presently admits local-only native control; branch
+//! composition and public dispatch are separate migration increments.
+template<class Raw>
+struct TypedNativeCoordinatedAccuracyCandidate {
+    using Proposal = TypedNativeLocalAccuracyProposal<Raw>;
+    const TypedCoordinatedAccuracyConfiguration<Raw>& configuration;
+    const TypedCoordinatedAccuracyHistory<Raw>& history;
+    TypedCoordinatedAccuracyAttemptReport<Raw>& attempt;
+
+    void clear_completion_evidence() { attempt.clear_completion_evidence(); }
+
+    std::optional<Proposal> initial_proposal(const Proposal& baseline,
+                                             typename Raw::PrecisionType precision) const {
+        if (!configuration.local) return std::nullopt;
+        return initial_native_local_accuracy(configuration, baseline, history.local,
+            history.local_recovery_margin, precision);
+    }
+
+    void inspect_local_errors(const StepSizeType& duration,
+                              const std::vector<std::vector<Raw>>& reaches,
+                              const std::vector<Raw>& endpoint) {
+        attempt.local_duration = duration;
+        if (!attempt.local || !configuration.local)
+            throw std::logic_error("Missing native coordinated local proposal");
+        attempt.local->reaches = reaches;
+        attempt.local->endpoint = endpoint;
+        certify_native_local_accuracy(configuration.local->maximum_error, *attempt.local);
+    }
+
+    bool retry_accuracy(const CompositionAccuracyExceeded& failure, StepSizeType& cap,
+                        const StepSizeType& minimum, unsigned retry_limit,
+                        unsigned& retries, unsigned& local_retries,
+                        std::optional<Proposal>& proposal) {
+        return retry_coordinated_accuracy(configuration, attempt, failure, cap, minimum,
+            retry_limit, retries, local_retries, proposal,
+            [&](const Proposal& prior) {
+                return tighten_native_local_accuracy(prior, configuration.local->maximum_error.precision());
+            },
+            [&](const StepSizeType& duration, const StepSizeType& next_cap,
+                const CompositionAccuracyExceeded& reason, CoordinatedAccuracyRetry retry) {
+                attempt.archive_rejection(duration, next_cap, reason, retry);
+                clear_completion_evidence();
+            });
+    }
+};
+
 //! \brief Own the outer native trial settings for one requested step.
 //! \details Ordinary and affine orchestration share proposal initialization,
 //! retry limits and counters. The caller owns the numerical request/cap,
@@ -643,33 +691,30 @@ struct CoordinatedAccuracyCandidate {
 //! This is not the backend's own bounder/solver retry loop. A prescribed
 //! step can retune but cannot spend a temporal retry. An uncontrolled
 //! step has no proposal and cannot retry a coordinated accuracy failure.
-class CoordinatedNativeTrials {
-    CoordinatedAccuracyCandidate* _candidate;
+template<class Candidate, class Proposal, class Evidence>
+class TypedCoordinatedNativeTrials {
+    Candidate* _candidate;
     StepSizeType _minimum;
     unsigned _retry_limit;
     unsigned _retries = 0u;
     unsigned _local_retries = 0u;
-    std::optional<LocalAccuracyProposal> _proposal;
+    std::optional<Proposal> _proposal;
 
   public:
-    CoordinatedNativeTrials(const IntegratorBase& integrator,
-                            CoordinatedAccuracyCandidate* candidate,
-                            bool adaptive, const StepSizeType& minimum)
+    TypedCoordinatedNativeTrials(Candidate* candidate, bool adaptive,
+                                const StepSizeType& minimum, std::optional<Proposal> proposal)
         : _candidate(candidate), _minimum(minimum),
           _retry_limit(candidate != nullptr && adaptive ? candidate->configuration.retry_limit : 0u),
-          _proposal(candidate != nullptr ? candidate->initial_proposal(integrator) : std::nullopt) {}
+          _proposal(std::move(proposal)) {}
 
-    //! \brief Retune a private clone, or return no clone for the original settings.
-    std::unique_ptr<IntegratorBase> retuned_clone(const IntegratorBase& integrator) const {
-        return _proposal ? integrator.with_local_accuracy(*_proposal) : nullptr;
-    }
+    const std::optional<Proposal>& proposal() const { return _proposal; }
 
     //! \brief Record trial settings before the native solve, not as a certificate.
     //! \details Preserve the caller's existing preparation and diagnostic order.
     void record_proposal() const {
         if (_proposal) {
             _candidate->attempt.local.emplace(
-                CoordinatedLocalAccuracyEvidence{*_proposal, {}, {}});
+                Evidence{*_proposal, {}, {}});
         }
     }
 
@@ -686,6 +731,27 @@ class CoordinatedNativeTrials {
                                           _retries, _local_retries, _proposal);
     }
 };
+
+//! \brief DP compatibility adapter; all trial state and retry counters are shared.
+class CoordinatedNativeTrials
+    : public TypedCoordinatedNativeTrials<CoordinatedAccuracyCandidate, LocalAccuracyProposal,
+                                         CoordinatedLocalAccuracyEvidence> {
+    using Base = TypedCoordinatedNativeTrials<CoordinatedAccuracyCandidate, LocalAccuracyProposal,
+                                              CoordinatedLocalAccuracyEvidence>;
+  public:
+    CoordinatedNativeTrials(const IntegratorBase& integrator, CoordinatedAccuracyCandidate* candidate,
+                            bool adaptive, const StepSizeType& minimum)
+        : Base(candidate, adaptive, minimum,
+               candidate ? candidate->initial_proposal(integrator) : std::nullopt) {}
+
+    std::unique_ptr<IntegratorBase> retuned_clone(const IntegratorBase& integrator) const {
+        return proposal() ? integrator.with_local_accuracy(*proposal()) : nullptr;
+    }
+};
+
+template<class Raw>
+using NativeCoordinatedTrials = TypedCoordinatedNativeTrials<TypedNativeCoordinatedAccuracyCandidate<Raw>,
+    TypedNativeLocalAccuracyProposal<Raw>, TypedCoordinatedLocalAccuracyEvidence<Raw>>;
 
 //! \brief Explicit controller owned by one uninterrupted continuation.
 //! \details The original integrator, request and carried state remain

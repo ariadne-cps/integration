@@ -8333,6 +8333,99 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Actual MP producers retry at the certified completion boundary.
+    //! \details The callback supplies a deliberate typed rejection to exercise
+    //! replacement; it does not pretend to be a physical Horner certificate.
+    void test_mp_picard_coordinated_prepared_retry() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.125_x, 0.1875_x}};
+        const StepSizeType duration(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                      MultiplePrecision(256_bits)}) {
+            const FloatMP limit(0.125_x, precision), tight(0.0625_x, precision), zero(0u, precision);
+            const FloatMP sweep(0x1p-12_x, precision), tight_sweep(0x1p-13_x, precision);
+            const Sweeper<FloatMP> sweeper = GradedThresholdSweeper<FloatMP>(precision, 6u, sweep);
+            const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const ValidatedVectorMultivariateFunctionPatch mapping(M::identity(chart, exact));
+            const auto fixed = NumericalProducerTestAccess::fixed_request(
+                ValidatedIntegrationRequest(field, mapping, suggest(duration)));
+            const PreparedNumericalStep prepared(fixed);
+            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
+            graded.set_maximum_error_refinement_iterations(2u);
+            for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&ordinary),
+                                           static_cast<IntegratorBase*>(&graded)}) {
+                solver->set_function_factory(factory);
+                const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                    {}, 2u, false, std::nullopt,
+                    TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 1u, true, std::nullopt}};
+                const TypedCoordinatedAccuracyHistory<FloatMP> history;
+                TypedCoordinatedAccuracyAttemptReport<FloatMP> report;
+                TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{configuration, history, report};
+                SizeType completions = 0u;
+                const auto result = NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit,
+                    [&](ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<FloatMP>&) {
+                        ++completions;
+                        ARIADNE_TESTING_EXPECT_EQUAL(tentative.time_step(), duration);
+                        ARIADNE_TESTING_REQUIRE(report.local.has_value());
+                        ARIADNE_TESTING_REQUIRE(report.local->endpoint.size() == 1u);
+                        ARIADNE_TESTING_PROVE(report.local->endpoint[0u] > zero);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.local->endpoint[0u].precision(), precision);
+                        if (completions == 1u) {
+                            ARIADNE_TESTING_EXPECT_EQUAL(*report.local->proposal.step_maximum_error, limit);
+                            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, 0u);
+                        }
+                        ARIADNE_TESTING_EXPECT_EQUAL(*report.local->proposal.step_maximum_error, tight);
+                        ARIADNE_TESTING_EXPECT_EQUAL(*report.local->proposal.absolute_sweep_threshold, tight_sweep);
+                        return true;
+                    }, nullptr, &candidate);
+                ARIADNE_TESTING_EXPECT_EQUAL(completions, 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+                ARIADNE_TESTING_REQUIRE(report.rejected_steps.size() == 1u);
+                const auto& rejected = report.rejected_steps.front();
+                ARIADNE_TESTING_PROVE(rejected.retry == CoordinatedAccuracyRetry::LocalRetuning);
+                ARIADNE_TESTING_EXPECT_EQUAL(rejected.duration, duration);
+                ARIADNE_TESTING_EXPECT_EQUAL(rejected.next_cap, duration);
+                ARIADNE_TESTING_REQUIRE(rejected.local.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(*rejected.local->proposal.step_maximum_error, limit);
+                ARIADNE_TESTING_PROVE(!report.accepted && !history.local);
+                const auto* endpoint = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                const B sample(0.125_x, precision);
+                ARIADNE_TESTING_PROVE(refines(sample * exp(B(duration, precision)),
+                    (*endpoint)(Vector<B>{sample})[0u]));
+                ARIADNE_TESTING_EXPECT_EQUAL(*native_mp_local_accuracy_baseline(*solver, limit).absolute_sweep_threshold, sweep);
+
+                // A fixed request cannot use its configured temporal retry
+                // allowance after exhausting its one permitted local retry.
+                report = TypedCoordinatedAccuracyAttemptReport<FloatMP>{};
+                completions = 0u;
+                ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded,
+                    NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit,
+                        [&](ValidatedIntegrationStep&, const TypedNativeParameterFreshEvidence<FloatMP>&) -> bool {
+                            ++completions;
+                            throw CompositionAccuracyExceeded(CompositionAccuracyFailure::HornerError, 0u);
+                        }, nullptr, &candidate));
+                ARIADNE_TESTING_EXPECT_EQUAL(completions, 2u);
+                ARIADNE_TESTING_REQUIRE(report.rejected_steps.size() == 1u);
+                ARIADNE_TESTING_PROVE(!report.accepted && !history.local);
+                // No controller targets may be silently ignored during the
+                // incremental local-only migration.
+                auto unsupported = configuration;
+                unsupported.targets.endpoint = std::vector<FloatMP>{limit};
+                TypedNativeCoordinatedAccuracyCandidate<FloatMP> targeted{unsupported, history, report};
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit, {}, nullptr, &targeted));
+            }
+        }
+    }
+
     void test_mp_picard_prepared_symbolic_producer() {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -10142,6 +10235,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_prepared_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_picard);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);
