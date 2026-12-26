@@ -88,16 +88,19 @@ IntegratorBase::IntegratorBase(const ValidatedFunctionPatchFactory& factory)
 Void IntegratorBase::set_function_factory(const ValidatedFunctionPatchFactory& factory) {
     this->_function_factory = factory;
     this->_native_taylor_factory = false;
+    this->_explicit_native_mp_factory = false;
 }
 
 Void IntegratorBase::set_native_mp_sweeper(const Sweeper<FloatMP>& sweeper) {
     this->set_function_factory(ValidatedFunctionPatchFactory(
         new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper)));
+    this->_explicit_native_mp_factory = true;
 }
 
 Void IntegratorBase::_set_native_taylor_factory(const Sweeper<FloatDP>& sweeper) {
     this->_function_factory = ValidatedFunctionPatchFactory(make_taylor_function_patch_factory(sweeper));
     this->_native_taylor_factory = true;
+    this->_explicit_native_mp_factory = false;
 }
 
 std::optional<LocalAccuracySettings> IntegratorBase::local_accuracy_settings() const {
@@ -303,6 +306,10 @@ ValidatedIntegrationStep IntegratorBase::step(const ValidatedIntegrationRequest&
 
 ValidatedIntegrationStep IntegratorBase::step_at_precision(
     const ValidatedIntegrationRequest& request, const IntegrationStepSelection& selection) const {
+    // The explicit DP facade is strict even while historical direct dispatch
+    // still permits the legacy externally supplied factory representation.
+    if (selection.native_mp_limit() == nullptr)
+        this->_validate_step_precision(request);
     return this->_dispatch_step(request, nullptr, selection.native_mp_limit());
 }
 
@@ -315,12 +322,10 @@ Void IntegratorBase::_validate_step_precision(
     const ValidatedIntegrationRequest& request, const FloatMP* native_limit) const {
     this->_validate_directional_request(request, native_limit);
     using MPFactory = ScaledFunctionPatchFactory<ValidatedTaylorModelMP>;
-    using DPFactory = ScaledFunctionPatchFactory<ValidatedTaylorModelDP>;
     using MPVector = ValidatedVectorMultivariateTaylorFunctionModelMP;
     using MPScalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
     const auto& interface = static_cast<const ValidatedFunctionPatchFactory::Interface&>(this->function_factory());
     const auto* mp_factory = dynamic_cast<const MPFactory*>(&interface);
-    const auto* dp_factory = dynamic_cast<const DPFactory*>(&interface);
     if (native_limit == nullptr) {
         if (mp_factory != nullptr ||
             (request.has_initial_mapping() && dynamic_cast<const MPVector*>(request.initial_mapping().raw_pointer()) != nullptr) ||
@@ -335,7 +340,10 @@ Void IntegratorBase::_validate_step_precision(
     const auto precision = native_limit->precision();
     if (!is_finite(*native_limit) || !(*native_limit > FloatMP(0u, precision)))
         throw std::invalid_argument("Native MP step requires a finite positive tolerance");
-    if (dp_factory != nullptr || (mp_factory != nullptr && mp_factory->properties().precision() != precision))
+    // A producer can supply its own native representation without consulting
+    // the configured patch factory. Check factory compatibility at its actual
+    // use, rather than rejecting a producer merely for an unused DP factory.
+    if (mp_factory != nullptr && mp_factory->properties().precision() != precision)
         throw std::invalid_argument("Native MP factory and selected arithmetic differ");
     const auto require_vector = [&](const ValidatedVectorMultivariateFunctionPatch& map) {
         const auto* native = dynamic_cast<const MPVector*>(map.raw_pointer());
@@ -363,8 +371,18 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* native_coordinated) const {
     if (native_coordinated != nullptr && native_limit == nullptr)
         throw std::invalid_argument("Native MP controller requires a native numerical tolerance");
-    this->_validate_step_precision(source, native_limit);
     const auto* native_symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);
+    // Preserve only the historical direct external-factory contract pending
+    // retirement of legacy dispatch. Explicit selection and common evidence
+    // transactions must not inherit that representation-dependent behaviour.
+    const bool legacy_direct = native_limit == nullptr && !_explicit_native_mp_factory &&
+        !_qualify_numerical_producer && coordinated == nullptr && !_affine_configuration &&
+        native_symbolic_policy == nullptr && !source.has_external_conditioning() &&
+        !source.inherited_parameter_partition().has_value();
+    if (legacy_direct)
+        this->_validate_directional_request(source);
+    else
+        this->_validate_step_precision(source, native_limit);
     if (native_limit == nullptr && source.native_symbolic_initial_mapping<FloatMP>() != nullptr)
         throw std::invalid_argument("Native MP symbolic state requires native MP dispatch");
     if (source.has_native_mp_bounding_box()) {

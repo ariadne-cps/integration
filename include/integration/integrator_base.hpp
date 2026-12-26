@@ -483,6 +483,7 @@ class IntegratorBase : public IntegratorInterface {
     };
     ValidatedFunctionPatchFactory _function_factory;
     bool _native_taylor_factory = false;
+    bool _explicit_native_mp_factory = false; // Distinguish the new MP setter from legacy external factories.
     RemainderPolicy _remainder_policy = IntervalRemainderPolicy{};
     ReconditioningStrategy _reconditioning_strategy = DEFAULT_RECONDITIONING_STRATEGY;
     std::optional<AffineConfiguration> _affine_configuration;

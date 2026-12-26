@@ -4221,6 +4221,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto check = [&](IntegratorBase& solver, bool expect_mp, const char* method) {
             solver.set_function_factory(mp_factory);
             ARIADNE_TESTING_PROVE(!solver.local_accuracy_settings().has_value());
+            // Explicit DP selection cannot inherit the historical implicit
+            // representation behaviour, even before legacy dispatch is retired.
+            ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                solver.step_at_precision(fixed, IntegrationStepSelection(dp)));
             // The common-dispatch flag is deliberately left at its current
             // legacy default: this is a compatibility baseline, not a new
             // implementation of multiple-precision common evidence.
