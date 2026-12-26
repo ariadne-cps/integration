@@ -8977,13 +8977,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                       MultiplePrecision(256_bits)}) {
             const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
             const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
-            const auto make_solver = [&](DegreeType order, GradedTaylorSeriesCorrection correction) {
+            const auto make_solver = [&](DegreeType truncation_order, GradedTaylorSeriesCorrection correction) {
                 Probe solver(StepMaximumError(1.0));
                 solver.set_function_factory(factory);
-                solver.set_minimum_spacial_order(order);
-                solver.set_maximum_spacial_order(order);
-                solver.set_minimum_temporal_order(order);
-                solver.set_maximum_temporal_order(order);
+                solver.set_minimum_spacial_order(truncation_order);
+                solver.set_maximum_spacial_order(truncation_order);
+                solver.set_minimum_temporal_order(truncation_order);
+                solver.set_maximum_temporal_order(truncation_order);
                 solver.set_correction(correction);
                 solver.set_gronwall_residual_evaluation_degree(8u);
                 NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
