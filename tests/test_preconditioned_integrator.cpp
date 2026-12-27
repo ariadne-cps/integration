@@ -914,7 +914,11 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
         constexpr auto stages = std::to_array<std::string_view>({
             "bounds", "field-preparation", "local-attempt", "procedure-preparation",
             "series-recurrence", "centre-proposal", "gronwall-certificate", "flow-assembly",
-            "reconstruction", "composition", "transition", "proposal-preparation"});
+            "reconstruction", "composition", "transition", "proposal-preparation",
+            "step", "producer-generation", "producer-certification", "producer-assembly",
+            "producer-completion", "producer-local-generation", "producer-local-certification",
+            "composition-kernel", "picard-auxiliary-integral", "picard-point-range",
+            "picard-jacobian", "picard-defect-range"});
         static_assert(stages.size() == AffineStepProfile::stage_count);
         for (std::size_t i = 0u; i != stages.size(); ++i) {
             ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_stage_name(static_cast<AffineProfileStage>(i))), stages[i]);
