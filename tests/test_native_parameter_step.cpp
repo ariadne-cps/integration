@@ -3966,6 +3966,124 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(actual.parameter_partition()->maximum_depth(), 0u);
     }
 
+    //! \brief Exercise a real mandatory Horner tail through every equation producer.
+    //! \details For x'=y^2, y'=0 on [-1/8,1/8]^2, a degree-one carried
+    //! chart discards the quadratic endpoint term. Its radius is h/64:
+    //! the target 3/1024 lies strictly between the full and half-step tails.
+    //! No producer, proof or completion callback is replaced.
+    template<class Raw>
+    void check_common_horner_temporal_retry(const IntegratorBase& prototype, const Raw& limit) {
+        using namespace IntegrationDetail;
+        using B = Bounds<Raw>;
+        using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        const auto precision = limit.precision();
+        const ExactBoxType chart{{-0.125_x, 0.125_x}, {-0.125_x, 0.125_x}};
+        const StepSizeType h(0.25_x), smaller(0.125_x);
+        const Raw budget(0.0029296875_x, precision), zero(0u, precision);
+        const Sweeper<Raw> carried = GradedPolicySweeper<Raw>(
+            precision, 1u, GradedSweepMode::Threshold, Raw(0x1p-20_x, precision));
+        const auto initial = Model::identity(chart, carried);
+        const ValidatedVectorMultivariateFunctionPatch mapping(initial);
+        const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const auto stationary = EffectiveScalarMultivariateFunction::constant(2u, Real(0));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(y), stationary});
+        const std::unique_ptr<IntegratorBase> owned(prototype.clone());
+        auto& solver = *owned;
+        NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+        solver.set_remainder_policy(IntervalRemainderPolicy{});
+        if constexpr (std::is_same_v<Raw, FloatMP>) {
+            const Sweeper<Raw> native = GradedPolicySweeper<Raw>(
+                precision, 6u, GradedSweepMode::Threshold, Raw(0x1p-30_x, precision));
+            solver.set_native_mp_sweeper(native);
+        }
+        const TypedCoordinatedAccuracyConfiguration<Raw> settings{
+            {std::nullopt, std::vector<Raw>{budget, budget}}, 1u, false,
+            CoordinatedDurationConfiguration{h, 2u},
+            TypedCoordinatedLocalAccuracyConfiguration<Raw>{limit, 0u, false, std::nullopt, false}};
+        const ValidatedIntegrationRequest request(field, mapping, suggest(h));
+        const auto check = [&](auto& controller) {
+            const auto verify = [&](const ValidatedIntegrationStep& result, const StepSizeType& elapsed) {
+                const auto& report = controller.last_attempt();
+                ARIADNE_TESTING_PROVE(report.accepted);
+                ARIADNE_TESTING_REQUIRE(report.record.endpoint.has_value());
+                const auto& record = *report.record.endpoint;
+                ARIADNE_TESTING_PROVE(composition_certificate(record).complete());
+                ARIADNE_TESTING_REQUIRE(record.certified_scalar_errors.size() == 2u);
+                for (const auto& error : record.certified_scalar_errors) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(error.precision(), precision);
+                    ARIADNE_TESTING_PROVE(error <= budget);
+                }
+                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                const auto* endpoint = dynamic_cast<const Model*>(result.evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                for (const B& p : {B(-0.125_x, precision), B(0.125_x, precision)}) {
+                    for (const B& q : {B(-0.125_x, precision), B(0u, precision), B(0.125_x, precision)}) {
+                        const auto value = (*endpoint)(Vector<B>{p, q});
+                        ARIADNE_TESTING_PROVE(refines(p + B(elapsed, precision) * sqr(q), value[0u]));
+                        ARIADNE_TESTING_PROVE(refines(q, value[1u]));
+                    }
+                }
+            };
+            const auto first = controller.step(solver, request);
+            verify(first, smaller);
+            ARIADNE_TESTING_EXPECT_EQUAL(first.time_step(), smaller);
+            const auto accepted = controller.last_attempt();
+            ARIADNE_TESTING_REQUIRE(accepted.rejected_steps.size() == 1u);
+            const auto& rejected = accepted.rejected_steps.front();
+            ARIADNE_TESTING_PROVE(rejected.reason == CompositionAccuracyFailure::HornerError);
+            ARIADNE_TESTING_PROVE(rejected.retry == CoordinatedAccuracyRetry::ShorterDuration);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.output, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.duration, h);
+            ARIADNE_TESTING_EXPECT_EQUAL(rejected.next_cap, smaller);
+            ARIADNE_TESTING_REQUIRE(rejected.record.endpoint.has_value());
+            const auto& failed = *rejected.record.endpoint;
+            ARIADNE_TESTING_PROVE(!failed.accepted);
+            ARIADNE_TESTING_REQUIRE(!failed.composition.attempts.empty());
+            ARIADNE_TESTING_REQUIRE(!failed.composition.attempts[0u].empty());
+            const auto tail = failed.composition.attempts[0u].back().raw();
+            ARIADNE_TESTING_EXPECT_EQUAL(tail.precision(), precision);
+            ARIADNE_TESTING_PROVE(tail > failed.allocation.horner_targets[0u]);
+
+            // A prescribed duration may not use the adaptive retry allowance.
+            // Failed trials cannot replace the accepted duration history.
+            const auto proposal = controller.propose_maximum_duration(h);
+            ARIADNE_TESTING_EXPECT_EQUAL(proposal, smaller);
+            auto fork = controller;
+            const auto fixed = NumericalProducerTestAccess::fixed_request(request);
+            ARIADNE_TESTING_EXPECT_THROWS(CompositionAccuracyExceeded, controller.step(solver, fixed));
+            ARIADNE_TESTING_PROVE(!controller.last_attempt().accepted);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
+            ARIADNE_TESTING_EXPECT_EQUAL(controller.propose_maximum_duration(h), proposal);
+            ARIADNE_TESTING_PROVE(fork.last_attempt().accepted);
+            const auto next = controller.step(solver, ValidatedIntegrationRequest(field, first, suggest(h)));
+            verify(next, first.time_step() + next.time_step());
+            ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(next.time_step(), smaller);
+            ARIADNE_TESTING_PROVE(controller.last_attempt().rejected_steps.empty());
+            ARIADNE_TESTING_EXPECT_EQUAL(initial.model(0u).error().raw(), zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(initial.model(1u).error().raw(), zero);
+            ARIADNE_TESTING_EXPECT_EQUAL(mapping.domain(), chart);
+        };
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            CoordinatedAccuracyController controller(settings);
+            check(controller);
+        } else {
+            NativeMPCoordinatedAccuracyController controller(settings, limit);
+            check(controller);
+        }
+    }
+
+    //! \brief Qualify actual endpoint composition rejection and adaptive recovery in DP and MP.
+    void test_common_horner_temporal_retry() {
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            check_common_horner_temporal_retry(prototype, FloatDP(0.125_x, dp));
+            for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                         MultiplePrecision(256_bits)})
+                check_common_horner_temporal_retry(prototype, FloatMP(0.125_x, precision));
+        });
+    }
+
     //! \brief Certify fresh composition while retaining a shared inherited direction.
     void check_prepared_symbolic_composition_budget(const IntegratorBase& prototype,
                                                     bool predict, bool recover = false) {
@@ -11188,6 +11306,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_composition_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_symbolic_composition_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_horner_temporal_retry);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_certified_equation_tube_provenance);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_external_patch_factory);
