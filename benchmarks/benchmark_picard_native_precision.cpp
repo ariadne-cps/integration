@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "../src/numerical_producer.hpp"
+#include "native_precision_csv.hpp"
 #include "ariadne-integration.hpp"
 #include "function/taylor_function.hpp"
 #include "numeric/floatdp.hpp"
@@ -53,41 +54,7 @@ using DPModel = ValidatedVectorMultivariateTaylorFunctionModelDP;
 using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
 constexpr unsigned samples = 9u;
 
-//! \brief Normalize the native decimal writer's fixed-point text for CSV.
-//! \details No floating-point conversion or further rounding of the formatted value.
-std::string scientific_decimal(std::string decimal) {
-    if (decimal == "nan" || decimal == "inf" || decimal == "-inf")
-        return decimal;
-    const bool negative = !decimal.empty() && decimal.front() == '-';
-    if (negative)
-        decimal.erase(0u, 1u);
-    const auto point = decimal.find('.');
-    if (point == std::string::npos)
-        throw std::logic_error("Expected native fixed-point decimal text");
-    decimal.erase(point, 1u);
-    const auto first = decimal.find_first_not_of('0');
-    if (first == std::string::npos)
-        return negative ? "-0e+0" : "0e+0";
-    const auto exponent = static_cast<long long>(point) - static_cast<long long>(first) - 1;
-    auto digits = decimal.substr(first);
-    if (digits.size() > 1u)
-        digits.insert(1u, 1u, '.');
-    return (negative ? "-" : "") + digits + "e" +
-        (exponent >= 0 ? "+" : "") + std::to_string(exponent);
-}
-
-std::string csv_error(const FloatDP& value) {
-    std::ostringstream stream;
-    write(stream, value, DecimalPrecision(std::numeric_limits<double>::max_digits10),
-          FloatDP::ROUND_TO_NEAREST);
-    return scientific_decimal(stream.str());
-}
-
-std::string csv_error(const FloatMP& value) {
-    const auto figures = static_cast<Nat>(
-        std::ceil(1.0 + static_cast<double>(value.precision().bits()) * std::log10(2.0)));
-    return scientific_decimal(print(value, DecimalPrecision(figures), FloatMP::ROUND_TO_NEAREST));
-}
+using Ariadne::IntegrationBenchmark::csv_error;
 
 template<class Model>
 const Model& checked_endpoint(const ValidatedIntegrationStep& result,
