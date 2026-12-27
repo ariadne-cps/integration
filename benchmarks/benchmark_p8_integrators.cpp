@@ -53,6 +53,7 @@ using Clock = std::chrono::steady_clock;
 using IntegrationBenchmark::csv_error;
 constexpr unsigned samples = 5u;
 constexpr unsigned repetitions = 2u;
+constexpr DegreeType carried_degree = 8u;
 
 //! \brief Escape the diagnostic column without breaking the CSV record.
 std::string quoted(std::string value) {
@@ -126,6 +127,7 @@ struct Trial {
     std::size_t bits;
     std::unique_ptr<IntegratorBase> solver;
     std::optional<FloatMP> limit;
+    std::optional<ValidatedIntegrationRequest> capped_initial;
     std::optional<ValidatedIntegrationStep> result;
     std::vector<double> timings;
     std::string diagnostic;
@@ -149,6 +151,55 @@ void configure(Trial& trial, const std::string& policy) {
         trial.solver->set_remainder_policy(IntervalRemainderPolicy{});
     if (policy == "translate" || policy == "symbolic-translate")
         trial.solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.0009765625));
+}
+
+//! \brief Construct an explicit carried chart without changing local solver settings.
+template<class Raw>
+ValidatedIntegrationRequest capped_initial_request(const ValidatedIntegrationRequest& first,
+    const ValidatedVectorMultivariateFunction& field, const ExactBoxType& chart,
+    const typename Raw::PrecisionType& precision) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const Sweeper<Raw> sweeper = GradedPolicySweeper<Raw>(
+        precision, carried_degree, GradedSweepMode::Threshold, Raw(0x1p-40_x, precision));
+    const auto n = field.result_size();
+    const auto map = chart.dimension() == n ? Model::identity(chart, sweeper)
+                                           : Model::projection(chart, range(0u, n), sweeper);
+    const ValidatedVectorMultivariateFunctionPatch mapping(map);
+    if (first.has_explicit_time())
+        return ValidatedIntegrationRequest(field, mapping, first.initial_time(),
+            suggest(first.time_step()), first.constant_parameter_domain());
+    return ValidatedIntegrationRequest(field, mapping, suggest(first.time_step()), first.initial_time());
+}
+
+//! \brief Validate the actual carried policies and degrees, not factory hints.
+template<class Raw>
+void verify_carried_cap(const ValidatedIntegrationStep& result,
+    const typename Raw::PrecisionType& precision) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const Raw threshold(0x1p-40_x, precision);
+    const auto check = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+        const auto* model = dynamic_cast<const Model*>(patch.raw_pointer());
+        if (!model || model->precision() != precision)
+            throw std::runtime_error("Capped trajectory lost its native representation");
+        for (SizeType i = 0u; i != model->result_size(); ++i) {
+            const auto policy = model->model(i).sweeper();
+            const auto cap = policy.hard_degree_cap();
+            const auto actual_threshold = policy.absolute_sweep_threshold();
+            if (!cap || *cap != carried_degree || !actual_threshold ||
+                *actual_threshold != threshold || model->model(i).degree() > carried_degree)
+                throw std::runtime_error("Capped trajectory lost its carried sweeping policy or degree bound");
+        }
+    };
+    check(result.evolve_model());
+    for (const auto& patch : result.reach_models()) check(patch);
+}
+
+void verify_carried_cap(const Trial& trial, const ValidatedIntegrationStep& result) {
+    if (!trial.capped_initial) return;
+    if (trial.limit)
+        verify_carried_cap<FloatMP>(result, trial.limit->precision());
+    else
+        verify_carried_cap<FloatDP>(result, dp);
 }
 
 //! \brief Observe degree and stored terms of actual carried models without resweeping.
@@ -198,10 +249,11 @@ ValidatedIntegrationStep trajectory(const Trial& trial, const ValidatedVectorMul
         if (trace) {
             const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now()-started).count();
             report_step(trial, result, index, elapsed);
+            verify_carried_cap(trial, result);
         }
         return result;
     };
-    auto result = advance(first, 1u);
+    auto result = advance(trial.capped_initial ? *trial.capped_initial : first, 1u);
     if (result.initial_time() != StepSizeType(0u) || result.time_step() != h)
         throw std::runtime_error("initial step shortened");
     for (unsigned i = 1u; i != steps; ++i) {
@@ -281,7 +333,8 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
     const auto selected = [&](const char* path) {
         return selected_path == "all" || selected_path == path;
     };
-    if (policy == "interval" && selected("legacy_dp")) trials.emplace_back("legacy_dp", 53u, prototype);
+    const bool capped = policy == "interval-capped";
+    if ((policy == "interval" || capped) && selected("legacy_dp")) trials.emplace_back("legacy_dp", 53u, prototype);
     if (selected("common_dp")) trials.emplace_back("common_dp", 53u, prototype);
     const auto add_mp = [&](MultiplePrecision precision) {
         if (!selected("common_mp")) return;
@@ -303,6 +356,7 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
     for (unsigned i = 0u; i != steps; ++i) horizon = horizon + h;
     const auto run = [&](const Trial& trial) { return trajectory(trial, field, first, h, steps); };
     const auto check = [&](Trial& trial) {
+        verify_carried_cap(trial, *trial.result);
         const bool common = trial.path != "legacy_dp";
         const bool symbolic = policy == "symbolic" || policy == "symbolic-translate";
         if (trial.limit)
@@ -318,6 +372,13 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
     for (auto& trial : trials) {
         attempt(trial, [&] {
             configure(trial, policy);
+            if (capped) {
+                trial.capped_initial = trial.limit
+                    ? capped_initial_request<FloatMP>(first, field, chart, trial.limit->precision())
+                    : capped_initial_request<FloatDP>(first, field, chart, dp);
+                std::cerr << "# explicit carried policy: degree=" << carried_degree
+                          << " threshold=2^-40" << std::endl;
+            }
             progress(trial, "warmup");
             if (trial.limit) {
                 using Factory = ScaledFunctionPatchFactory<ValidatedTaylorModelMP>;
@@ -405,12 +466,13 @@ int main(int argc, char** argv) {
     const std::string workload = argc > 3 ? argv[3] : "all";
     const std::string selected_method = argc > 4 ? argv[4] : "all";
     const std::string selected_path = argc > 5 ? argv[5] : "all";
-    if (argc > 6 || (policy != "interval" && policy != "symbolic" && policy != "translate" && policy != "symbolic-translate") ||
+    if (argc > 6 || (policy != "interval" && policy != "interval-capped" &&
+        policy != "symbolic" && policy != "translate" && policy != "symbolic-translate") ||
         (precision != "primary" && precision != "extended") ||
         (workload != "all" && workload != "scalar" && workload != "coupled") ||
         (selected_path != "all" && selected_path != "legacy_dp" && selected_path != "common_dp" &&
-            selected_path != "common_mp") || (selected_path == "legacy_dp" && policy != "interval")) {
-        std::cerr << "Usage: benchmark_p8_integrators [interval|symbolic|translate|symbolic-translate] "
+            selected_path != "common_mp") || (selected_path == "legacy_dp" && policy != "interval" && policy != "interval-capped")) {
+        std::cerr << "Usage: benchmark_p8_integrators [interval|interval-capped|symbolic|translate|symbolic-translate] "
                      "[primary|extended] [all|scalar|coupled] [all|method] [all|legacy_dp|common_dp|common_mp]\n";
         return 2;
     }
