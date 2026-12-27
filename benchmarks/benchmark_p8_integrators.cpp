@@ -36,11 +36,13 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <typeinfo>
 #include <vector>
 
 #include "../src/numerical_producer.hpp"
 #include "native_precision_csv.hpp"
 #include "ariadne-integration.hpp"
+#include "algebra/sweeper.hpp"
 #include "function/taylor_function.hpp"
 
 using namespace Ariadne;
@@ -89,6 +91,35 @@ void for_each_method(const Check& check) {
     check("ExponentialSeries", exponential);
 }
 
+//! \brief Read the actual factory policy, not the method's local retuning hints.
+Sweeper<FloatDP> dp_factory_sweeper(const IntegratorBase& solver) {
+    using Factory = ScaledFunctionPatchFactory<ValidatedTaylorModelDP>;
+    const auto& interface = static_cast<const ValidatedFunctionPatchFactory::Interface&>(
+        solver.function_factory());
+    const auto* factory = dynamic_cast<const Factory*>(&interface);
+    if (!factory)
+        throw std::invalid_argument("Benchmark requires a DP Taylor factory");
+    return factory->properties();
+}
+
+//! \brief Rebind only the concrete absolute/graded policies used by the DP prototypes.
+//! \details All source thresholds are exact DP dyadics, representable at MP53 and above.
+//! Reject unrecognized policies rather than silently substitute a different approximation.
+Sweeper<FloatMP> matched_mp_sweeper(const Sweeper<FloatDP>& source, MultiplePrecision precision) {
+    const auto& policy = static_cast<const Sweeper<FloatDP>::Interface&>(source);
+    const auto cap = source.hard_degree_cap();
+    const auto threshold = source.absolute_sweep_threshold();
+    if (typeid(policy) == typeid(GradedThresholdSweeper<FloatDP>) && cap && threshold)
+        return GradedThresholdSweeper<FloatMP>(precision, *cap, FloatMP(Dyadic(*threshold), precision));
+    if (typeid(policy) == typeid(ThresholdSweeper<FloatDP>) && threshold)
+        return ThresholdSweeper<FloatMP>(precision, FloatMP(Dyadic(*threshold), precision));
+    if (typeid(policy) == typeid(GradedSweeper<FloatDP>) && cap)
+        return GradedSweeper<FloatMP>(precision, *cap);
+    if (typeid(policy) == typeid(TrivialSweeper<FloatDP>))
+        return TrivialSweeper<FloatMP>(precision);
+    throw std::invalid_argument("Unsupported DP factory sweeper in matched precision benchmark");
+}
+
 //! \brief An independent solver and its measured trajectory samples.
 struct Trial {
     std::string path;
@@ -120,15 +151,62 @@ void configure(Trial& trial, const std::string& policy) {
         trial.solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.0009765625));
 }
 
+//! \brief Observe degree and stored terms of actual carried models without resweeping.
+template<class Raw>
+void report_complexity(const ValidatedVectorMultivariateFunctionPatch& patch, const char* role,
+    SizeType index, const typename Raw::PrecisionType& precision) {
+    using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+    const auto* model = dynamic_cast<const Model*>(patch.raw_pointer());
+    if (!model || model->precision() != precision) {
+        std::cerr << " " << role << "[" << index << "]=unexpected-representation";
+        return;
+    }
+    DegreeType maximum_degree = 0u;
+    SizeType terms = 0u;
+    for (SizeType i = 0u; i != model->result_size(); ++i) {
+        maximum_degree = std::max(maximum_degree, model->model(i).degree());
+        terms += model->model(i).number_of_terms();
+    }
+    std::cerr << " " << role << "[" << index << "].degree=" << maximum_degree
+              << " " << role << "[" << index << "].terms=" << terms;
+}
+
+void report_step(const Trial& trial, const ValidatedIntegrationStep& result,
+    unsigned index, double elapsed_us) {
+    std::cerr << "# completed step=" << index << " t=" << result.final_time()
+              << " elapsed_us=" << elapsed_us;
+    const auto report = [&](const ValidatedVectorMultivariateFunctionPatch& patch,
+                            const char* role, SizeType patch_index) {
+        if (trial.limit)
+            report_complexity<FloatMP>(patch, role, patch_index, trial.limit->precision());
+        else
+            report_complexity<FloatDP>(patch, role, patch_index, dp);
+    };
+    report(result.evolve_model(), "endpoint", 0u);
+    const auto& reaches = result.reach_models();
+    for (SizeType i = 0u; i != reaches.size(); ++i) report(reaches[i], "reach", i);
+    std::cerr << std::endl;
+}
+
 //! \brief Hold the horizon and actual carried map fixed across precision paths.
 ValidatedIntegrationStep trajectory(const Trial& trial, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedIntegrationRequest& first, const StepSizeType& h, unsigned steps) {
-    auto result = trial.step(first);
+    const ValidatedIntegrationRequest& first, const StepSizeType& h, unsigned steps, bool trace = false) {
+    const auto advance = [&](const ValidatedIntegrationRequest& request, unsigned index) {
+        if (trace) std::cerr << "# begin step=" << index << " t=" << request.initial_time() << std::endl;
+        const auto started = trace ? Clock::now() : Clock::time_point{};
+        auto result = trial.step(request);
+        if (trace) {
+            const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now()-started).count();
+            report_step(trial, result, index, elapsed);
+        }
+        return result;
+    };
+    auto result = advance(first, 1u);
     if (result.initial_time() != StepSizeType(0u) || result.time_step() != h)
         throw std::runtime_error("initial step shortened");
     for (unsigned i = 1u; i != steps; ++i) {
         const auto start = result.final_time();
-        result = trial.step(ValidatedIntegrationRequest(field, result, suggest(h)));
+        result = advance(ValidatedIntegrationRequest(field, result, suggest(h)), i+1u);
         if (result.initial_time() != start || result.time_step() != h)
             throw std::runtime_error("continuation step shortened");
     }
@@ -195,20 +273,24 @@ void attempt(Trial& trial, const Work& work) {
 //! \brief Measure complete trajectories, alternating the order of paths each round.
 template<class Oracle>
 void compare(const char* method, const IntegratorBase& prototype, const char* workload,
-    const std::string& policy, bool extended, const ValidatedVectorMultivariateFunction& field,
+    const std::string& policy, bool extended, const std::string& selected_path,
+    const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationRequest& first, const ExactBoxType& chart, const StepSizeType& h,
     unsigned steps, const Oracle& oracle) {
     std::vector<Trial> trials;
-    if (policy == "interval") trials.emplace_back("legacy_dp", 53u, prototype);
-    trials.emplace_back("common_dp", 53u, prototype);
+    const auto selected = [&](const char* path) {
+        return selected_path == "all" || selected_path == path;
+    };
+    if (policy == "interval" && selected("legacy_dp")) trials.emplace_back("legacy_dp", 53u, prototype);
+    if (selected("common_dp")) trials.emplace_back("common_dp", 53u, prototype);
     const auto add_mp = [&](MultiplePrecision precision) {
+        if (!selected("common_mp")) return;
         trials.emplace_back("common_mp", precision.bits(), prototype);
         auto& trial = trials.back();
         attempt(trial, [&] {
             trial.limit.emplace(0.0078125_x, precision);
-            const Sweeper<FloatMP> sweeper = GradedThresholdSweeper<FloatMP>(precision, 8u, FloatMP(0x1p-40_x, precision));
-            trial.solver->set_function_factory(ValidatedFunctionPatchFactory(
-                new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper)));
+            const auto sweeper = matched_mp_sweeper(dp_factory_sweeper(prototype), precision);
+            trial.solver->set_native_mp_sweeper(sweeper);
         });
     };
     add_mp(MultiplePrecision(53_bits));
@@ -228,17 +310,34 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
         else
             trial.endpoint_error = verify<FloatDP>(*trial.result, chart, horizon, dp, oracle, common, symbolic);
     };
+    const auto progress = [&](const Trial& trial, const char* phase) {
+        std::cerr << "# " << phase << " method=" << method << " workload=" << workload
+                  << " policy=" << policy << " path=" << trial.path << " bits=" << trial.bits << std::endl;
+    };
+    std::cerr << "# DP factory policy: " << dp_factory_sweeper(prototype) << std::endl;
     for (auto& trial : trials) {
         attempt(trial, [&] {
             configure(trial, policy);
-            trial.result = run(trial);
+            progress(trial, "warmup");
+            if (trial.limit) {
+                using Factory = ScaledFunctionPatchFactory<ValidatedTaylorModelMP>;
+                const auto& interface = static_cast<const ValidatedFunctionPatchFactory::Interface&>(
+                    trial.solver->function_factory());
+                const auto* factory = dynamic_cast<const Factory*>(&interface);
+                if (!factory) throw std::runtime_error("Unexpected MP factory");
+                std::cerr << "# MP factory policy: " << factory->properties() << std::endl;
+            }
+            trial.result = trajectory(trial, field, first, h, steps, true);
             check(trial);
         });
+        if (!trial.diagnostic.empty()) std::cerr << "# warmup failed: " << trial.diagnostic << std::endl;
     }
     for (unsigned round = 0u; round != samples; ++round) {
         for (SizeType i = 0u; i != trials.size(); ++i) {
             auto& trial = trials[round % 2u == 0u ? i : trials.size() - 1u - i];
             attempt(trial, [&] {
+                progress(trial, "sample");
+                std::cerr << "# round=" << round+1u << "/" << samples << std::endl;
                 const auto start = Clock::now();
                 for (unsigned r = 0u; r != repetitions; ++r) trial.result = run(trial);
                 const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now()-start).count();
@@ -264,7 +363,8 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
 }
 
 //! \brief Autonomous nonlinear flow with an exact scalar solution.
-void scalar(const char* method, const IntegratorBase& prototype, const std::string& policy, bool extended) {
+void scalar(const char* method, const IntegratorBase& prototype, const std::string& policy, bool extended,
+    const std::string& selected_path) {
     const ExactBoxType chart{{0.0625_x, 0.125_x}};
     const StepSizeType h(0.03125_x);
     const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -274,11 +374,12 @@ void scalar(const char* method, const IntegratorBase& prototype, const std::stri
         using B = std::decay_t<decltype(elapsed)>;
         return Vector<B>{point[0u]/(B(1u, elapsed.precision())-point[0u]*elapsed)};
     };
-    compare(method, prototype, "scalar", policy, extended, field, first, chart, h, 8u, oracle);
+    compare(method, prototype, "scalar", policy, extended, selected_path, field, first, chart, h, 8u, oracle);
 }
 
 //! \brief Coupled polynomial flow with a fixed, carried parameter.
-void coupled(const char* method, const IntegratorBase& prototype, const std::string& policy, bool extended) {
+void coupled(const char* method, const IntegratorBase& prototype, const std::string& policy, bool extended,
+    const std::string& selected_path) {
     const ExactBoxType initial{{0.0625_x, 0.125_x}, {0.0625_x, 0.125_x}};
     const ExactBoxType parameters{{0.125_x, 0.25_x}};
     const auto chart = product(initial, parameters);
@@ -293,7 +394,7 @@ void coupled(const char* method, const IntegratorBase& prototype, const std::str
         const auto e = exp(point[2u]*elapsed);
         return Vector<B>{point[0u]*e, sqr(e)*(point[1u]+sqr(point[0u])*elapsed)};
     };
-    compare(method, prototype, "coupled", policy, extended, field, first, chart, h, 4u, oracle);
+    compare(method, prototype, "coupled", policy, extended, selected_path, field, first, chart, h, 4u, oracle);
 }
 
 } // namespace
@@ -303,11 +404,14 @@ int main(int argc, char** argv) {
     const std::string precision = argc > 2 ? argv[2] : "primary";
     const std::string workload = argc > 3 ? argv[3] : "all";
     const std::string selected_method = argc > 4 ? argv[4] : "all";
-    if (argc > 5 || (policy != "interval" && policy != "symbolic" && policy != "translate" && policy != "symbolic-translate") ||
+    const std::string selected_path = argc > 5 ? argv[5] : "all";
+    if (argc > 6 || (policy != "interval" && policy != "symbolic" && policy != "translate" && policy != "symbolic-translate") ||
         (precision != "primary" && precision != "extended") ||
-        (workload != "all" && workload != "scalar" && workload != "coupled")) {
+        (workload != "all" && workload != "scalar" && workload != "coupled") ||
+        (selected_path != "all" && selected_path != "legacy_dp" && selected_path != "common_dp" &&
+            selected_path != "common_mp") || (selected_path == "legacy_dp" && policy != "interval")) {
         std::cerr << "Usage: benchmark_p8_integrators [interval|symbolic|translate|symbolic-translate] "
-                     "[primary|extended] [all|scalar|coupled] [all|method]\n";
+                     "[primary|extended] [all|scalar|coupled] [all|method] [all|legacy_dp|common_dp|common_mp]\n";
         return 2;
     }
     std::cout << std::setprecision(17)
@@ -317,8 +421,8 @@ int main(int argc, char** argv) {
     for_each_method([&](const char* method, const IntegratorBase& prototype) {
         if (selected_method != "all" && selected_method != method) return;
         matched = true;
-        if (workload != "coupled") scalar(method, prototype, policy, precision == "extended");
-        if (workload != "scalar") coupled(method, prototype, policy, precision == "extended");
+        if (workload != "coupled") scalar(method, prototype, policy, precision == "extended", selected_path);
+        if (workload != "scalar") coupled(method, prototype, policy, precision == "extended", selected_path);
     });
     if (!matched) {
         std::cerr << "Unknown method: " << selected_method << '\n';
