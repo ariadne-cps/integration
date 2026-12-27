@@ -129,6 +129,51 @@ bool picard_refinement_improved(const std::vector<Raw>& before,
     return improved;
 }
 
+//! \brief Sufficient inclusion of two native Taylor tubes on one identical chart.
+//! \details Radii are taken separately from the point models. Equal stored
+//! expansions need only a radius comparison; otherwise reuse Function's
+//! validated coefficient-difference norm. False is inconclusive, not disjointness.
+//! This is an inclusion primitive, not by itself a Picard existence proof.
+template<class Model>
+bool picard_tube_refines(const Model& inner, const std::vector<PicardRaw<Model>>& inner_radii,
+                         const Model& outer, const std::vector<PicardRaw<Model>>& outer_radii) {
+    using Raw = PicardRaw<Model>;
+    const auto precision = outer.precision();
+    if (inner.precision() != precision || !definitely(inner.domain() == outer.domain()) ||
+        inner.result_size() != outer.result_size() || inner_radii.size() != inner.result_size() ||
+        outer_radii.size() != outer.result_size())
+        throw std::invalid_argument("Incompatible native Picard tube inclusion operands");
+    const Raw zero(0u, precision);
+    if (inner.result_size() == 0u) return false;
+    for (SizeType i = 0u; i != inner.result_size(); ++i) {
+        const auto& a = inner.model(i);
+        const auto& b = outer.model(i);
+        const auto& ar = inner_radii[i];
+        const auto& br = outer_radii[i];
+        if (ar.precision() != precision || br.precision() != precision ||
+            a.precision() != precision || b.precision() != precision)
+            throw std::invalid_argument("Incompatible native Picard tube inclusion precision");
+        if (!is_finite(ar) || !is_finite(br) || ar < zero || br < zero || ar > br ||
+            !(a.error().raw() == zero) || !(b.error().raw() == zero))
+            return false;
+        for (const auto& term : a.expansion()) {
+            const Raw coefficient = term.coefficient();
+            if (!is_finite(coefficient)) return false;
+        }
+        for (const auto& term : b.expansion()) {
+            const Raw coefficient = term.coefficient();
+            if (!is_finite(coefficient)) return false;
+        }
+        if (same(a.expansion(), b.expansion())) continue;
+        auto inner_model = a;
+        auto outer_model = b;
+        inner_model.set_error(Error<Raw>(ar));
+        outer_model.set_error(Error<Raw>(br));
+        if (!refines(inner_model, outer_model)) return false;
+    }
+    return true;
+}
+
 template<class Model>
 struct TypedPicardUpdateEvidence {
     Model previous;
@@ -162,6 +207,8 @@ struct TypedGradedPicardStepCandidate {
     std::vector<PicardRaw<Model>> trial_radii;
     std::vector<TypedPicardUpdateEvidence<Model>> updates;
     Model point;
+    // Validated radii of the actual native recurrence, one vector per update.
+    std::vector<std::vector<PicardRaw<Model>>> native_update_radii;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }

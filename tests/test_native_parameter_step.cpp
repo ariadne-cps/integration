@@ -7247,6 +7247,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // zero threshold: all retained coefficients are exactly representable.
         const auto candidate = generate(field, chart, zero);
         check_stationary(candidate);
+        ARIADNE_TESTING_REQUIRE(candidate.native_update_radii.size() == candidate.updates.size());
+        for (const auto& radii : candidate.native_update_radii) {
+            ARIADNE_TESTING_REQUIRE(radii.size() == 1u);
+            ARIADNE_TESTING_PROVE(radii[0u].precision() == precision);
+            ARIADNE_TESTING_PROVE(is_finite(radii[0u]));
+            ARIADNE_TESTING_PROVE(radii[0u] >= zero);
+        }
         // A degree/term-count match alone would not detect a changed coefficient.
         auto shifted = candidate.point;
         const MultiIndex constant_index(shifted.argument_size());
@@ -7283,6 +7290,50 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const MultiIndex second_constant(changed_second.argument_size());
         changed_second.model(1u).expansion().set(second_constant, Raw(0.5_x, precision));
         ARIADNE_TESTING_PROVE(!equal_point(nonlinear.point, changed_second));
+
+        // Direct inclusion must distinguish a changed centre from a
+        // smaller radius. Use exactly representable differences on the
+        // actual candidate's normalised chart.
+        const std::vector<Raw> narrow{Raw(0.03125_x, precision)};
+        const std::vector<Raw> wide{Raw(0.125_x, precision)};
+        const std::vector<Raw> equal{Raw(0.0625_x, precision)};
+        ARIADNE_TESTING_PROVE(picard_tube_refines(candidate.point, narrow, candidate.point, wide));
+        ARIADNE_TESTING_PROVE(picard_tube_refines(candidate.point, equal, candidate.point, equal));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(candidate.point, wide, candidate.point, narrow));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(shifted, narrow, candidate.point, wide));
+
+        auto slightly_shifted = candidate.point;
+        ARIADNE_TESTING_PROVE(candidate.point.model(0u).expansion().get(constant_index) == Raw(0.1875_x, precision));
+        slightly_shifted.model(0u).expansion().set(constant_index, Raw(0.21875_x, precision));
+        ARIADNE_TESTING_PROVE(!equal_point(candidate.point, slightly_shifted));
+        ARIADNE_TESTING_PROVE(picard_tube_refines(slightly_shifted, narrow, candidate.point, wide));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(slightly_shifted, equal, candidate.point, equal));
+        auto nonpoint = candidate.point;
+        nonpoint.model(0u).set_error(Error<Raw>(narrow[0u]));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(nonpoint, narrow, candidate.point, wide));
+        const std::vector<Raw> missing;
+        ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+            picard_tube_refines(candidate.point, missing, candidate.point, wide));
+
+        // Analytic composition can depend on the input remainder through
+        // approximation choices. Observe actual centre equality, without
+        // imposing the polynomial-case hypothesis on this field.
+        const ValidatedVectorMultivariateFunction analytic(EffectiveVectorMultivariateFunction{sin(x)});
+        const auto analytic_candidate = generate(analytic, chart, zero);
+        ARIADNE_TESTING_REQUIRE(analytic_candidate.updates.size() == 2u);
+        ARIADNE_TESTING_REQUIRE(analytic_candidate.native_update_radii.size() == 2u);
+        const bool stationary = equal_point(analytic_candidate.updates[0u].previous,
+                                            analytic_candidate.updates[1u].previous);
+        const bool inclusion = picard_tube_refines(analytic_candidate.updates[1u].previous,
+            analytic_candidate.native_update_radii[0u], analytic_candidate.updates[0u].previous,
+            analytic_candidate.trial_radii);
+        ARIADNE_TESTING_NOTE("Analytic graded Picard: precision=" << precision
+            << " stationary=" << stationary << " direct inclusion=" << inclusion);
+        if (stationary) {
+            ARIADNE_TESTING_EXPECT_EQUAL(inclusion,
+                analytic_candidate.native_update_radii[0u][0u] <= analytic_candidate.trial_radii[0u]);
+        }
+
     }
 
     void test_graded_picard_stabilisation() {

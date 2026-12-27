@@ -388,8 +388,10 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     reference.set_properties(unswept);
     IntegrationDetail::TypedPicardUpdateEvidence<Model> inclusion{point, integral - reference};
     std::vector<IntegrationDetail::TypedPicardUpdateEvidence<Model>> updates;
+    std::vector<std::vector<Raw>> native_update_radii;
     const auto retain_update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
         update(field_phase, model_phase, iteration);
+        native_update_radii.push_back(picard_component_radii(native_picard_model<Model>(phi)));
         auto next = series_point_reference(native_picard_model<Model>(phi));
         auto next_reference = next;
         next_reference.set_properties(unswept);
@@ -415,7 +417,7 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     }
     graded_picard_diagnostic(diagnostics, "final", iteration, phi);
     return {h, field, mapping, chart, std::move(inclusion), std::move(trial_radii),
-            std::move(updates), std::move(point)};
+            std::move(updates), std::move(point), std::move(native_update_radii)};
 }
 
 //! \brief Validate the native trial tube, then the native validation update.
