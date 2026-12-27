@@ -248,6 +248,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         // The preferred evaluator is intentionally absent for single-certificate producers.
         if constexpr (std::is_same_v<PreferredNative, std::nullptr_t>) {
             (void)evaluate_preferred;
+            (void)active_limit;
+            (void)strict;
         }
         AffineProfileTimer local_timer(AffineProfileStage::ProducerLocalCertification);
         const auto complete_proof = [&](std::optional<LeafEvidence> proof) -> std::optional<Proof> {
