@@ -321,6 +321,11 @@ struct NumericalProducerTestAccess {
     static std::unique_ptr<NumericalProducer> producer(const IntegratorBase& integrator) {
         return integrator._numerical_producer();
     }
+    //! \brief Inspect the actual MP producer, including final concrete solvers.
+    static std::unique_ptr<NumericalProducerInterface<FloatMP>> producer(
+        const IntegratorBase& integrator, const FloatMP& limit) {
+        return integrator._mp_numerical_producer(limit);
+    }
     static ValidatedIntegrationStep accept_prepared(const IntegratorBase& integrator,
         const PreparedNumericalStep& prepared,
         const std::function<bool(ValidatedIntegrationStep&)>& complete = {},

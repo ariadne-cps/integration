@@ -30,6 +30,7 @@
 #include "../src/exponential_polynomial.hpp"
 #include "../src/native_parameter_step.hpp"
 #include "../src/numerical_producer.hpp"
+#include "function/taylor_function.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"
 #include "logging/test_runner.hpp"
@@ -1945,6 +1946,116 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         }
     }
 
+    //! \brief Native MP spatial splitting for a nonlinear exponential residual certificate.
+    //! \details Preserve the DP discriminator x'=x^2 on the odd cubic carried chart.
+    //! The trial correction ball and reference accuracy depend on the target:
+    //! search actual native dyadic tolerances, certifying every candidate at
+    //! the same tolerance that will be used in the public transaction.
+    void test_mp_native_exponential_splitting() {
+        using namespace Ariadne::IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const auto halves = chart.split(0u);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const StepSizeType h(0.125_x), start(0.5_x), short_step(0.0009765625_x);
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            const auto coordinates = M::identity(chart, sweeper);
+            const auto p = coordinates.get(0u);
+            const M carried({(p-sqr(p))*(p+p-B(1u, precision))});
+            const ValidatedVectorMultivariateFunctionPatch mapping(carried);
+            const ValidatedIntegrationRequest request(field, mapping, suggest(h), start);
+            const auto fixed = NumericalProducerTestAccess::fixed_request(request);
+            ARIADNE_TESTING_PROVE(!request.inherited_parameter_partition().has_value());
+            ExponentialSeriesIntegrator solver(StepMaximumError(1.0), SpacialOrder(8u), TemporalOrder(8u));
+            solver.set_function_factory(factory);
+            NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+
+            // Match the DP search range [2^-22,2^-8], without converting the
+            // chosen target, certificate or correction ball through DP.
+            std::optional<FloatMP> selected;
+            Dyadic tolerance(0.00390625_x);
+            for (unsigned i = 0u; i != 15u; ++i, tolerance = hlf(tolerance)) {
+                const FloatMP limit(tolerance, precision);
+                auto producer = NumericalProducerTestAccess::producer(solver, limit);
+                ARIADNE_TESTING_REQUIRE(producer != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(producer->candidate_count(), 1u);
+                const auto candidate = producer->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+                if (!candidate) continue;
+                const auto status = [&](const ExactBoxType& domain) {
+                    return native_parameter_proof_status(producer->certify(*candidate, domain),
+                        producer->maximum_error(), producer->strict_maximum_error());
+                };
+                if (status(chart) != NativeParameterProofStatus::Certified &&
+                    status(halves.first) == NativeParameterProofStatus::Certified &&
+                    status(halves.second) == NativeParameterProofStatus::Certified) {
+                    selected.emplace(limit);
+                    break;
+                }
+            }
+            ARIADNE_TESTING_REQUIRE(selected.has_value());
+            const auto& limit = *selected;
+            ARIADNE_TESTING_EXPECT_EQUAL(limit.precision(), precision);
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step_native(fixed, limit));
+            const auto reduced = solver.step_native(request, limit);
+            ARIADNE_TESTING_PROVE(reduced.time_step() > StepSizeType(0u));
+            ARIADNE_TESTING_PROVE(reduced.time_step() < h);
+            ARIADNE_TESTING_REQUIRE(reduced.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(reduced.parameter_partition()->maximum_depth(), 0u);
+
+            NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            const auto split = solver.step_native(fixed, limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.time_step(), h);
+            ARIADNE_TESTING_REQUIRE(split.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+            const auto leaves = split.parameter_partition()->subdomains();
+            ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], halves.first);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], halves.second);
+            const auto next = solver.step_native(
+                ValidatedIntegrationRequest(field, split, suggest(short_step)), limit);
+            ARIADNE_TESTING_REQUIRE(next.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(next.time_step(), short_step);
+            ARIADNE_TESTING_EXPECT_EQUAL(next.parameter_partition()->maximum_depth(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), split.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->subdomains()[0u], leaves[0u]);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->subdomains()[1u], leaves[1u]);
+            ARIADNE_TESTING_EXPECT_EQUAL(reduced.initial_time(), start);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
+
+            for (const auto* result : {&reduced, &split, &next}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                const auto check = [&](const ValidatedVectorMultivariateFunctionPatch& patch, const StepSizeType& time) {
+                    const auto* native = dynamic_cast<const M*>(patch.raw_pointer());
+                    ARIADNE_TESTING_REQUIRE(native != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+                    for (const B& sample : {B(0u, precision), B(0.125_x, precision), B(0.5_x, precision),
+                                            B(0.875_x, precision), B(1u, precision)}) {
+                        const B initial = sample*(B(1u, precision)-sample)*(sample+sample-B(1u, precision));
+                        const B exact = initial/(B(1u, precision)-initial*B(time-start, precision));
+                        ARIADNE_TESTING_PROVE(refines(exact, (*native)(Vector<B>{sample})[0u]));
+                    }
+                };
+                check(result->evolve_model(), result->final_time());
+                for (const auto& time : {result->initial_time(),
+                    result->initial_time()+hlf(result->time_step()), result->final_time()}) {
+                    const auto sections = result->reach_sections(time);
+                    ARIADNE_TESTING_REQUIRE(!sections.empty());
+                    for (const auto& section : sections) check(section, time);
+                }
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(carried.model(0u).error().raw(), FloatMP(0u, precision));
+        }
+    }
+
     //! \brief Native multi-slab certification retains independent endpoint and time coverage.
     void test_native_exponential_multislab() {
         using namespace Ariadne::IntegrationDetail;
@@ -2033,6 +2144,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_native_candidate_selection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_native_exponential_splitting);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_mp_native_exponential_splitting);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_native_exponential_multislab);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_and_rejection);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_underflow_and_bound_rejection);
