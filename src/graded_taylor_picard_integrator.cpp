@@ -398,6 +398,7 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     const RangeBox seed = supplied_seed ? *supplied_seed : RangeBox(UpperBoxType(chart.initial), precision);
     FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
     const auto update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
+        AffineProfileTimer recurrence_timer(AffineProfileStage::SeriesRecurrence);
         auto fphi = compose(field, join(phi, ta));
         if (field_phase != nullptr)
             graded_picard_diagnostic(diagnostics, field_phase, iteration, fphi);
@@ -418,11 +419,30 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     using Raw = IntegrationDetail::PicardRaw<Model>;
     std::vector<Model> previous;
     std::vector<std::vector<Raw>> native_update_radii;
+    bool fixed_image = false;
     const auto retain_update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
+        // If a validated image is exactly its input tube, it is also a
+        // validated image of the next identical input. Preserve the logical
+        // recurrence and its stopping rule, but do not compose/integrate again.
+        // Equal polynomials with different errors are NOT sufficient here.
+        // Diagnostics retain the original field/model observations.
+        if (fixed_image && !diagnostics) {
+            auto radii = native_update_radii.back();
+            previous.push_back(point);
+            native_update_radii.push_back(std::move(radii));
+            return;
+        }
+        const auto& input_radii = native_update_radii.empty() ? trial_radii : native_update_radii.back();
         update(field_phase, model_phase, iteration);
-        native_update_radii.push_back(picard_component_radii(native_picard_model<Model>(phi)));
+        auto output_radii = picard_component_radii(native_picard_model<Model>(phi));
+        bool equal_radii = input_radii.size() == output_radii.size();
+        for (SizeType i = 0u; equal_radii && i != output_radii.size(); ++i)
+            equal_radii = is_finite(input_radii[i]) && is_finite(output_radii[i]) &&
+                          definitely(input_radii[i] == output_radii[i]);
         previous.push_back(std::move(point));
         point = series_point_reference(native_picard_model<Model>(phi));
+        fixed_image = equal_radii && IntegrationDetail::same_picard_model(previous.back(), point);
+        native_update_radii.push_back(std::move(output_radii));
     };
     // Mandatory native validation update. Its proof is deferred to the
     // observed domain, not inferred from global scalar error comparison.

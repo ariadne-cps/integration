@@ -7256,8 +7256,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const Raw zero(0u, precision);
         // Linear dyadic field, matching seed centre, hard degree two and
         // zero threshold: all retained coefficients are exactly representable.
-        const auto candidate = generate(field, chart, zero);
+        AffineStepProfile changing_radius_profile;
+        const auto candidate = [&]() {
+            ScopedAffineStepProfile scope(&changing_radius_profile);
+            return generate(field, chart, zero);
+        }();
         check_stationary(candidate);
+        // Equal centres alone are not a licence to reuse the swept image.
+        ARIADNE_TESTING_PROVE(candidate.native_trial_radii[0u] != candidate.native_update_radii.front()[0u]);
+        const auto recurrence_stage = static_cast<std::size_t>(AffineProfileStage::SeriesRecurrence);
+        ARIADNE_TESTING_EXPECT_EQUAL(changing_radius_profile.measurements[recurrence_stage].calls, 4u);
         // A constant field has an exact stationary integral image, so the
         // full-chart existence certificate must succeed even at zero radius.
         const ValidatedVectorMultivariateFunction constant_field(EffectiveVectorMultivariateFunction{x * 0u + 0.125_x});
@@ -7306,6 +7314,12 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }();
             const auto auxiliary_stage = static_cast<std::size_t>(AffineProfileStage::PicardAuxiliary);
             ARIADNE_TESTING_EXPECT_EQUAL(generation_profile.measurements[auxiliary_stage].calls, 0u);
+            // Two configured graded iterations, one actual validation
+            // image, and one logical refinement reusing the exact image.
+            ARIADNE_TESTING_EXPECT_EQUAL(generation_profile.measurements[recurrence_stage].calls, 3u);
+            ARIADNE_TESTING_EXPECT_EQUAL(exact_candidate.previous().size(), 2u);
+            ARIADNE_TESTING_PROVE(exact_candidate.native_trial_radii[0u] ==
+                                  exact_candidate.native_update_radii.front()[0u]);
             ARIADNE_TESTING_REQUIRE(prepared != nullptr);
             const auto certify_profiled = [&](const ExactBoxType& domain, const std::optional<Raw>& budget,
                                                bool strict, AffineStepProfile& profile) {
