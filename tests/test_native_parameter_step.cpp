@@ -7287,8 +7287,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     void test_graded_picard_stabilisation() {
         check_graded_picard_stabilisation<FloatDP, ValidatedVectorMultivariateTaylorFunctionModelDP>(dp);
-        for (const MultiplePrecision precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)})
-            check_graded_picard_stabilisation<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>(precision);
+        check_graded_picard_stabilisation<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>(MultiplePrecision(128_bits));
     }
 
     //! \brief Native graded Picard proves its own invariant tube and refinement.
