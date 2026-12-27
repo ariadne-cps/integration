@@ -245,6 +245,21 @@ NativeParameterProofStatus native_parameter_proof_status(
         ? NativeParameterProofStatus::Certified : NativeParameterProofStatus::AboveTolerance;
 }
 
+//! \brief Try a cheaper sufficient certificate before a stronger certificate
+//! on the same candidate and observation, using the complete local budget.
+//! \details An above-budget preferred proof is still valid evidence. Do not
+//! split, reduce time, or discard that evidence merely because the stronger
+//! certificate was inconclusive. The transaction still owns final acceptance.
+template<class Proof, class Raw, class Fallback>
+std::optional<Proof> prefer_native_parameter_proof(std::optional<Proof> preferred,
+    Fallback&& fallback, const std::optional<Raw>& limit, bool strict) {
+    if (native_parameter_proof_status(preferred, limit, strict) == NativeParameterProofStatus::Certified)
+        return preferred;
+    auto alternative = std::invoke(std::forward<Fallback>(fallback));
+    if (alternative) return alternative;
+    return preferred;
+}
+
 //! \brief Proof of the fixed candidate on exactly one parameter subdomain.
 //! \details Evidence is method-specific numerical data, not a local flow map.
 template<class Evidence>
@@ -289,6 +304,18 @@ decltype(auto) prepare_candidate(Prepare& prepare, const Request& request, SizeT
         if (proposal_index != 0u) throw std::logic_error("Single-candidate preparation has no alternative");
         return std::invoke(prepare, request);
     }
+}
+
+//! \brief Forward the active transaction budget to certificate selection
+//! when supported, retaining the existing two-argument proof contract.
+template<class Certify, class Candidate, class Raw>
+decltype(auto) certify_candidate(Certify& certify, const Candidate& candidate,
+    const ExactBoxType& domain, const std::optional<Raw>& limit, bool strict) {
+    if constexpr (std::is_invocable_v<Certify&, const Candidate&, const ExactBoxType&,
+                                       const std::optional<Raw>&, bool>)
+        return std::invoke(certify, candidate, domain, limit, strict);
+    else
+        return std::invoke(certify, candidate, domain);
 }
 
 //! \brief Legacy proofs do not expose a complete numerical envelope.
@@ -391,7 +418,9 @@ auto certify_native_parameter_step(
         prepare, std::declval<const StepSizeType&>(), SizeType(0u), std::declval<const std::optional<Feedback>&>()));
     static_assert(!std::is_reference_v<Preparation>);
     using Candidate = typename NativeParameterStepDetail::PreparedCandidate<Preparation>::Type;
-    using Proof = std::invoke_result_t<Certify&, const Candidate&, const ExactBoxType&>;
+    using Proof = decltype(NativeParameterStepDetail::certify_candidate(
+        certify_domain, std::declval<const Candidate&>(), std::declval<const ExactBoxType&>(),
+        std::declval<const std::optional<Raw>&>(), false));
     using Evidence = typename Proof::value_type;
     if constexpr (requires { typename Evidence::NativeErrorRaw; }) {
         static_assert(std::is_same_v<typename Evidence::NativeErrorRaw, Raw>,
@@ -510,7 +539,8 @@ auto certify_native_parameter_step(
             auto partition = input.certify(candidate.splitting_map(), trial.maximum_partition_depth,
                 [&](const ExactBoxType& leaf_domain) {
                     if (proven.find(leaf_domain) != proven.end()) return true;
-                    auto evidence = std::invoke(certify_domain, std::as_const(candidate), leaf_domain);
+                    auto evidence = NativeParameterStepDetail::certify_candidate(
+                        certify_domain, std::as_const(candidate), leaf_domain, maximum_error, strict_maximum_error);
                     const auto status = native_parameter_proof_status(evidence, maximum_error, strict_maximum_error);
                     if constexpr (requires { typename Evidence::NativeErrorRaw; }) {
                         if (evidence) {

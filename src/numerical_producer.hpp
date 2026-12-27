@@ -79,6 +79,14 @@ class NumericalProducerInterface {
         const FixedNumericalRequest&, SizeType proposal_index,
         const std::optional<TypedNativeProposalFeedback<Raw>>& previous) = 0;
     virtual std::optional<TypedNumericalCertificate<Raw>> certify(const NumericalCandidate&, const ExactBoxType&) const = 0;
+    //! \brief Select numerical evidence using the current transaction budget.
+    //! \details Existing producers need not use the budget. The driver
+    //! still checks the returned complete error envelope before acceptance.
+    virtual std::optional<TypedNumericalCertificate<Raw>> certify_with_budget(
+        const NumericalCandidate& candidate, const ExactBoxType& domain,
+        const std::optional<Raw>&, bool) const {
+        return certify(candidate, domain);
+    }
     virtual TypedNativeParameterStepMaps<Raw> assemble(const NumericalCandidate&, const TypedNumericalCovering<Raw>&) const = 0;
 };
 
@@ -257,7 +265,11 @@ class TypedNumericalProducer final : public NumericalProducerInterface<Raw> {
     }
     std::optional<Certificate> certify(const NumericalCandidate& candidate,
                                                 const ExactBoxType& domain) const override {
-        auto result = _certify(checked(candidate), domain);
+        return certify_with_budget(candidate, domain, _limit, _strict_maximum_error);
+    }
+    std::optional<Certificate> certify_with_budget(const NumericalCandidate& candidate,
+        const ExactBoxType& domain, const std::optional<Raw>& limit, bool strict) const override {
+        auto result = NativeParameterStepDetail::certify_candidate(_certify, checked(candidate), domain, limit, strict);
         if (!result) return std::nullopt;
         return Certificate{std::any(std::move(result->native)), std::move(result->errors),
             std::move(result->carried_errors)};
@@ -381,9 +393,10 @@ ValidatedIntegrationStep IntegratorBase::_accept_prepared_producer(
     const std::type_identity_t<std::function<bool(ValidatedIntegrationStep&, const IntegrationDetail::TypedNativeParameterFreshEvidence<Raw>&)>>& complete_fresh,
     const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy) const {
     using namespace IntegrationDetail;
-    const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
+    const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain,
+                             const std::optional<Raw>& active_limit, bool strict) {
         AffineProfileTimer certification_timer(AffineProfileStage::ProducerCertification);
-        return producer->certify(*candidate.value, domain);
+        return producer->certify_with_budget(*candidate.value, domain, active_limit, strict);
     };
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const TypedNumericalCovering<Raw>& covering) {
         std::invoke(before_assembly);

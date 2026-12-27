@@ -11791,6 +11791,58 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             native_parameter_errors_fit(at_limit->errors, FloatDP(-0.125_x, dp)));
     }
 
+    //! \brief Select sufficient numerical evidence before changing geometry or duration.
+    void test_budget_aware_certificate_selection() {
+        using namespace IntegrationDetail;
+        using Proof = NativeParameterErrorProof<int>;
+        const FloatDP radius(0.125_x, dp), large(0.25_x, dp), small(0.0625_x, dp);
+        const std::optional<FloatDP> limit(radius);
+        const std::optional<Proof> preferred(Proof{1, {{{radius}}, {radius}}});
+        const std::optional<Proof> tighter(Proof{2, {{{small}}, {small}}});
+        const std::optional<Proof> too_wide(Proof{3, {{{large}}, {radius}}});
+        SizeType fallback_calls = 0u;
+        const auto fallback = [&]() { ++fallback_calls; return tighter; };
+        const auto fitting = prefer_native_parameter_proof(preferred, fallback, limit, false);
+        ARIADNE_TESTING_REQUIRE(fitting.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(fitting->native, 1);
+        ARIADNE_TESTING_EXPECT_EQUAL(fallback_calls, 0u);
+        const auto strict = prefer_native_parameter_proof(preferred, fallback, limit, true);
+        ARIADNE_TESTING_REQUIRE(strict.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(strict->native, 2);
+        const auto recovered = prefer_native_parameter_proof(too_wide, fallback, limit, false);
+        ARIADNE_TESTING_REQUIRE(recovered.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(recovered->native, 2);
+        const auto retained = prefer_native_parameter_proof(too_wide,
+            []() -> std::optional<Proof> { return std::nullopt; }, limit, false);
+        ARIADNE_TESTING_REQUIRE(retained.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(retained->native, 3);
+        const auto absent = prefer_native_parameter_proof(std::optional<Proof>{}, fallback, limit, false);
+        ARIADNE_TESTING_REQUIRE(absent.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(absent->native, 2);
+        ARIADNE_TESTING_EXPECT_EQUAL(fallback_calls, 3u);
+
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const StepSizeType h(0.5_x);
+        const auto prepare = [&](const StepSizeType& duration) { return make_candidate(duration, chart); };
+        const auto certify = [&](const Candidate&, const ExactBoxType& domain,
+                                 const std::optional<FloatDP>& active_limit, bool active_strict) {
+            ARIADNE_TESTING_PROVE(definitely(domain == chart));
+            ARIADNE_TESTING_REQUIRE(active_limit.has_value());
+            ARIADNE_TESTING_PROVE(*active_limit == radius);
+            ARIADNE_TESTING_PROVE(active_strict);
+            return prefer_native_parameter_proof(preferred, fallback, active_limit, active_strict);
+        };
+        NativeParameterStepTrial trial{h, h, false, 0u};
+        trial.maximum_error = limit;
+        trial.strict_maximum_error = true;
+        const auto result = certify_native_parameter_step(chart, std::nullopt, trial, prepare, certify);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.duration, h);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.temporal_retries, 0u);
+        ARIADNE_TESTING_REQUIRE(result.certificates.size() == 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(result.certificates.front().evidence.native, 2);
+        ARIADNE_TESTING_EXPECT_EQUAL(fallback_calls, 4u);
+    }
+
     void test_failure_contract() {
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const StepSizeType requested(0.5_x), smaller(0.25_x);
@@ -11977,6 +12029,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_composition_recovery);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_budget_aware_certificate_selection);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }
