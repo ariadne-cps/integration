@@ -9785,7 +9785,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(limit.precision(), precision);
                 ARIADNE_TESTING_REQUIRE(leaf_error < limit && limit < root_error);
 
-                if (family == OddCubicPartitionFamily::SelfBounding) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(solver)>, SelfBoundingProbe>) {
                     // The self-inclusion theorem is independent of auxiliary
                     // Euler partition geometry, and its tolerance is strict.
                     ARIADNE_TESTING_PROVE(producer->strict_maximum_error());
