@@ -7886,7 +7886,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Exercise the common affine transaction through public MP dispatch.
     //! \brief Physical row certificates and exact stationary restoration in native MP dispatch.
-    void test_mp_coordinated_affine_dispatch() {
+    void check_mp_coordinated_affine_dispatch(const IntegratorBase& prototype) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using State = SymbolicRemainderPolicy::Function<FloatMP>;
@@ -7909,90 +7909,99 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 State::Remainder(Vector<FloatMP>(2u, zero), Matrix<FloatMP>(2u, 1u, radius),
                     Vector<FloatMP>(2u, zero)), policy);
             const ValidatedVectorMultivariateFunctionPatch mapping(initial.materialize());
-            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
-                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
-            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
-            graded.set_maximum_error_refinement_iterations(2u);
-            for (IntegratorBase* solver : {static_cast<IntegratorBase*>(&ordinary),
-                                           static_cast<IntegratorBase*>(&graded)}) {
-                solver->set_function_factory(factory);
-                for (bool symbolic : {false, true}) {
-                    if (symbolic) solver->set_remainder_policy(policy);
-                    else solver->set_remainder_policy(IntervalRemainderPolicy{});
-                    for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
-                        solver->set_affine_preconditioning(strategy, ExactDouble(0.03125));
-                        solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
-                        solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
-                        for (bool target_reach : {false, true}) {
-                            TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
-                                {target_reach ? std::optional<std::vector<FloatMP>>(std::vector<FloatMP>{reach_budget, zero})
-                                              : std::nullopt,
-                                 std::vector<FloatMP>{endpoint_budget, zero}}, 0u, false, std::nullopt,
-                                TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 0u, true, std::nullopt}};
-                            configuration.predict_compatible_affine = true;
-                            const TypedCoordinatedAccuracyHistory<FloatMP> history;
-                            TypedCoordinatedAccuracyAttemptReport<FloatMP> report;
-                            TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{configuration, history, report};
-                            const auto request = symbolic ? ValidatedIntegrationRequest(field, initial, suggest(h))
-                                : ValidatedIntegrationRequest(field, mapping, suggest(h));
-                            const auto result = NumericalProducerTestAccess::dispatch_mp_coordinated(
-                                *solver, request, limit, candidate);
-                            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
-                            ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
-                            ARIADNE_TESTING_REQUIRE(result.has_affine_continuation());
-                            ARIADNE_TESTING_PROVE(result.affine_continuation()->state.uses_native_mp());
-                            ARIADNE_TESTING_REQUIRE(report.affine_input_frame.has_value());
-                            ARIADNE_TESTING_EXPECT_EQUAL(report.affine_input_frame->linear.zero_element().precision(), precision);
-                            ARIADNE_TESTING_REQUIRE(report.affine_record.has_value());
-                            ARIADNE_TESTING_REQUIRE(report.affine_record->endpoint.has_value());
-                            ARIADNE_TESTING_PROVE(report.record.reaches.empty() && !report.record.endpoint);
-                            const auto check = [&](const auto& record, const FloatMP& budget) {
-                                const auto certificate = composition_certificate(record);
-                                ARIADNE_TESTING_PROVE(certificate.complete());
-                                ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_targets[0u], budget);
-                                ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[0u].precision(), precision);
-                                ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] <= budget);
-                                ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[1u], zero);
-                                ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_local_errors[1u], zero);
-                            };
-                            check(*report.affine_record->endpoint, endpoint_budget);
-                            ARIADNE_TESTING_EXPECT_EQUAL(report.affine_record->reaches.size(),
-                                target_reach ? result.reach_models().size() : 0u);
-                            for (const auto& reach : report.affine_record->reaches) check(reach, reach_budget);
-                            const auto* endpoint = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
-                            ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
-                            const auto value = (*endpoint)(Vector<B>(2u, B(zero)));
-                            ARIADNE_TESTING_PROVE(refines(B(h, precision) - B(radius), value[0u]));
-                            ARIADNE_TESTING_PROVE(refines(B(h, precision) + B(radius), value[0u]));
-                            ARIADNE_TESTING_EXPECT_EQUAL(value[1u].lower_raw(), -radius);
-                            ARIADNE_TESTING_EXPECT_EQUAL(value[1u].upper_raw(), radius);
-                            if (symbolic) {
-                                const auto* flow = result.native_symbolic_continuation<FloatMP>();
-                                ARIADNE_TESTING_REQUIRE(flow != nullptr);
-                                ARIADNE_TESTING_PROVE(flow->evolve_model().symbolic_remainder()
-                                    .support(Vector<FloatMP>{one, -one}).raw() < radius);
-                            }
-                            ARIADNE_TESTING_PROVE(!report.accepted && !history.local);
+            const std::unique_ptr<IntegratorBase> solver(prototype.clone());
+            solver->set_function_factory(factory);
+            for (bool symbolic : {false, true}) {
+                if (symbolic) solver->set_remainder_policy(policy);
+                else solver->set_remainder_policy(IntervalRemainderPolicy{});
+                for (const auto strategy : {AffinePreconditioningStrategy::TRANSLATE, AffinePreconditioningStrategy::QR}) {
+                    solver->set_affine_preconditioning(strategy, ExactDouble(0.03125));
+                    solver->set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+                    solver->set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+                    for (bool target_reach : {false, true}) {
+                        TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                            {target_reach ? std::optional<std::vector<FloatMP>>(std::vector<FloatMP>{reach_budget, zero})
+                                          : std::nullopt,
+                             std::vector<FloatMP>{endpoint_budget, zero}}, 0u, false, std::nullopt,
+                            TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 0u, true, std::nullopt}};
+                        configuration.predict_compatible_affine = true;
+                        const TypedCoordinatedAccuracyHistory<FloatMP> history;
+                        TypedCoordinatedAccuracyAttemptReport<FloatMP> report;
+                        TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{configuration, history, report};
+                        const auto request = symbolic ? ValidatedIntegrationRequest(field, initial, suggest(h))
+                            : ValidatedIntegrationRequest(field, mapping, suggest(h));
+                        const auto result = NumericalProducerTestAccess::dispatch_mp_coordinated(
+                            *solver, request, limit, candidate);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                        ARIADNE_TESTING_REQUIRE(result.has_affine_continuation());
+                        ARIADNE_TESTING_PROVE(result.affine_continuation()->state.uses_native_mp());
+                        ARIADNE_TESTING_REQUIRE(report.affine_input_frame.has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.affine_input_frame->linear.zero_element().precision(), precision);
+                        ARIADNE_TESTING_REQUIRE(report.affine_record.has_value());
+                        ARIADNE_TESTING_REQUIRE(report.affine_record->endpoint.has_value());
+                        ARIADNE_TESTING_PROVE(report.record.reaches.empty() && !report.record.endpoint);
+                        const auto check = [&](const auto& record, const FloatMP& budget) {
+                            const auto certificate = composition_certificate(record);
+                            ARIADNE_TESTING_PROVE(certificate.complete());
+                            ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_targets[0u], budget);
+                            ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[0u].precision(), precision);
+                            ARIADNE_TESTING_PROVE(certificate.physical_total_errors[0u] <= budget);
+                            ARIADNE_TESTING_EXPECT_EQUAL(certificate.physical_total_errors[1u], zero);
+                            ARIADNE_TESTING_EXPECT_EQUAL(record.mapped_local_errors[1u], zero);
+                        };
+                        check(*report.affine_record->endpoint, endpoint_budget);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.affine_record->reaches.size(),
+                            target_reach ? result.reach_models().size() : 0u);
+                        for (const auto& reach : report.affine_record->reaches) check(reach, reach_budget);
+                        const auto* endpoint = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
+                        ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                        const auto value = (*endpoint)(Vector<B>(2u, B(zero)));
+                        ARIADNE_TESTING_PROVE(refines(B(h, precision) - B(radius), value[0u]));
+                        ARIADNE_TESTING_PROVE(refines(B(h, precision) + B(radius), value[0u]));
+                        ARIADNE_TESTING_EXPECT_EQUAL(value[1u].lower_raw(), -radius);
+                        ARIADNE_TESTING_EXPECT_EQUAL(value[1u].upper_raw(), radius);
+                        if (symbolic) {
+                            const auto* flow = result.native_symbolic_continuation<FloatMP>();
+                            ARIADNE_TESTING_REQUIRE(flow != nullptr);
+                            ARIADNE_TESTING_PROVE(flow->evolve_model().symbolic_remainder()
+                                .support(Vector<FloatMP>{one, -one}).raw() < radius);
                         }
+                        ARIADNE_TESTING_PROVE(!report.accepted && !history.local);
                     }
-                    // An implicit first chart is prepared using the original
-                    // factory, before any local retuning or affine factorization.
-                    const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
-                        {{}, std::vector<FloatMP>{endpoint_budget, zero}}, 0u, false, std::nullopt,
-                        TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 0u, true, 1024u}};
-                    const TypedCoordinatedAccuracyHistory<FloatMP> history;
-                    TypedCoordinatedAccuracyAttemptReport<FloatMP> report;
-                    TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{configuration, history, report};
-                    const auto first = NumericalProducerTestAccess::dispatch_mp_coordinated(*solver,
-                        ValidatedIntegrationRequest(field, chart, suggest(h)), limit, candidate);
-                    ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), chart);
-                    ARIADNE_TESTING_REQUIRE(report.affine_record && report.affine_record->endpoint);
-                    ARIADNE_TESTING_PROVE(composition_certificate(*report.affine_record->endpoint).complete());
-                    ARIADNE_TESTING_EXPECT_EQUAL(*native_mp_local_accuracy_baseline(*solver, limit).absolute_sweep_threshold,
-                        FloatMP(0x1p-15_x, precision));
                 }
+                // An implicit first chart is prepared using the original
+                // factory, before any local retuning or affine factorization.
+                const TypedCoordinatedAccuracyConfiguration<FloatMP> configuration{
+                    {{}, std::vector<FloatMP>{endpoint_budget, zero}}, 0u, false, std::nullopt,
+                    TypedCoordinatedLocalAccuracyConfiguration<FloatMP>{limit, 0u, true, 1024u}};
+                const TypedCoordinatedAccuracyHistory<FloatMP> history;
+                TypedCoordinatedAccuracyAttemptReport<FloatMP> report;
+                TypedNativeCoordinatedAccuracyCandidate<FloatMP> candidate{configuration, history, report};
+                const auto first = NumericalProducerTestAccess::dispatch_mp_coordinated(*solver,
+                    ValidatedIntegrationRequest(field, chart, suggest(h)), limit, candidate);
+                ARIADNE_TESTING_EXPECT_EQUAL(first.evolve_model().domain(), chart);
+                ARIADNE_TESTING_REQUIRE(report.affine_record && report.affine_record->endpoint);
+                ARIADNE_TESTING_PROVE(composition_certificate(*report.affine_record->endpoint).complete());
+                ARIADNE_TESTING_EXPECT_EQUAL(*native_mp_local_accuracy_baseline(*solver, limit).absolute_sweep_threshold,
+                    FloatMP(0x1p-15_x, precision));
             }
         }
+    }
+
+    //! \brief All seven methods use the common MP physical accuracy transaction.
+    void test_mp_coordinated_affine_dispatch() {
+        TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
+        graded.set_maximum_error_refinement_iterations(2u);
+        check_mp_coordinated_affine_dispatch(ordinary);
+        check_mp_coordinated_affine_dispatch(graded);
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr &&
+                dynamic_cast<const GradedTaylorPicardIntegrator*>(&prototype) == nullptr)
+                check_mp_coordinated_affine_dispatch(prototype);
+        });
     }
 
     void test_mp_public_affine_dispatch() {
