@@ -28,6 +28,8 @@
 #ifndef ARIADNE_PICARD_FLOW_EVIDENCE_HPP
 #define ARIADNE_PICARD_FLOW_EVIDENCE_HPP
 
+#include <memory>
+#include <mutex>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -198,16 +200,45 @@ struct TypedTaylorPicardStepCandidate {
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };
 
+//! \brief The original graded recurrence and its lazily constructed defects.
+template<class Model>
+struct TypedGradedPicardDefects {
+    TypedPicardUpdateEvidence<Model> inclusion;
+    std::vector<TypedPicardUpdateEvidence<Model>> updates;
+};
+
+//! \brief Transaction-local immutable recurrence, with one shared lazy fallback.
+template<class Model>
+class TypedGradedPicardRecurrence {
+    const ValidatedVectorMultivariateFunction _field;
+    const Model _identity;
+    const Model _suffix;
+    const std::vector<Model> _previous;
+    const Model _point;
+    mutable std::once_flag _once;
+    mutable std::optional<TypedGradedPicardDefects<Model>> _defects;
+
+  public:
+    TypedGradedPicardRecurrence(const ValidatedVectorMultivariateFunction& field,
+        Model identity, Model suffix, std::vector<Model> previous, Model point)
+        : _field(field), _identity(std::move(identity)), _suffix(std::move(suffix)),
+          _previous(std::move(previous)), _point(std::move(point)) {}
+    const std::vector<Model>& previous() const { return _previous; }
+    const Model& point() const { return _point; }
+    const TypedGradedPicardDefects<Model>& defects() const;
+};
+
 template<class Model>
 struct TypedGradedPicardStepCandidate {
     StepSizeType duration;
     ValidatedVectorMultivariateFunction field;
     ValidatedVectorMultivariateFunctionPatch mapping;
     IntegrationDetail::SeriesFlowChart reference_chart;
-    TypedPicardUpdateEvidence<Model> inclusion;
+    std::shared_ptr<const TypedGradedPicardRecurrence<Model>> recurrence;
     std::vector<PicardRaw<Model>> trial_radii;
-    std::vector<TypedPicardUpdateEvidence<Model>> updates;
-    Model point;
+    const Model& point() const { return recurrence->point(); }
+    const std::vector<Model>& previous() const { return recurrence->previous(); }
+    const TypedGradedPicardDefects<Model>& defects() const { return recurrence->defects(); }
     // Validated radii of the actual native recurrence, one vector per update.
     std::vector<std::vector<PicardRaw<Model>>> native_update_radii;
     // Input radii of the actual first recurrence image, not a freely

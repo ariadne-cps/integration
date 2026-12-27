@@ -344,6 +344,40 @@ Model graded_picard_point_update(
     return antiderivative(point_field, point.result_size()) + identity;
 }
 
+} // namespace
+
+template<class Model>
+const IntegrationDetail::TypedGradedPicardDefects<Model>&
+IntegrationDetail::TypedGradedPicardRecurrence<Model>::defects() const {
+    // All copies of one proposal share the original recurrence. Publish
+    // only complete evidence; call_once also permits retry after exceptions.
+    std::call_once(_once, [&]() {
+        const Sweeper<PicardRaw<Model>> unswept = TrivialSweeper<PicardRaw<Model>>(_point.precision());
+        auto integral = graded_picard_point_update(_field, _previous.front(), _identity, _suffix);
+        auto reference = _previous.front();
+        reference.set_properties(unswept);
+        TypedGradedPicardDefects<Model> result{{_previous.front(), integral - reference}, {}};
+        result.updates.reserve(_previous.size());
+        for (SizeType k = 0u; k != _previous.size(); ++k) {
+            if (k != 0u)
+                integral = graded_picard_point_update(_field, _previous[k], _identity, _suffix);
+            auto next = k + 1u == _previous.size() ? _point : _previous[k + 1u];
+            next.set_properties(unswept);
+            result.updates.push_back({_previous[k], integral - next});
+        }
+        _defects.emplace(std::move(result));
+    });
+    return *_defects;
+}
+
+// The qualification tests inspect the lazy evidence across translation units.
+template const IntegrationDetail::TypedGradedPicardDefects<ValidatedVectorMultivariateTaylorFunctionModelDP>&
+IntegrationDetail::TypedGradedPicardRecurrence<ValidatedVectorMultivariateTaylorFunctionModelDP>::defects() const;
+template const IntegrationDetail::TypedGradedPicardDefects<ValidatedVectorMultivariateTaylorFunctionModelMP>&
+IntegrationDetail::TypedGradedPicardRecurrence<ValidatedVectorMultivariateTaylorFunctionModelMP>::defects() const;
+
+namespace {
+
 template<class Model = FlowStepTaylorModelType>
 IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
@@ -382,21 +416,13 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
         trial_radii.push_back(native_picard_model<Model>(phi).model(i).error().raw());
 
     using Raw = IntegrationDetail::PicardRaw<Model>;
-    const Sweeper<Raw> unswept = TrivialSweeper<Raw>(point.precision());
-    auto integral = graded_picard_point_update(field, point, native_picard_model<Model>(phi0), native_picard_model<Model>(ta));
-    auto reference = point;
-    reference.set_properties(unswept);
-    IntegrationDetail::TypedPicardUpdateEvidence<Model> inclusion{point, integral - reference};
-    std::vector<IntegrationDetail::TypedPicardUpdateEvidence<Model>> updates;
+    std::vector<Model> previous;
     std::vector<std::vector<Raw>> native_update_radii;
     const auto retain_update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
         update(field_phase, model_phase, iteration);
         native_update_radii.push_back(picard_component_radii(native_picard_model<Model>(phi)));
-        auto next = series_point_reference(native_picard_model<Model>(phi));
-        auto next_reference = next;
-        next_reference.set_properties(unswept);
-        updates.push_back({std::move(point), integral - next_reference});
-        point = std::move(next);
+        previous.push_back(std::move(point));
+        point = series_point_reference(native_picard_model<Model>(phi));
     };
     // Mandatory native validation update. Its proof is deferred to the
     // observed domain, not inferred from global scalar error comparison.
@@ -406,7 +432,6 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     // cap. Both precisions compare the actual represented radii.
     SizeType iteration = 1u;
     for (;; ++iteration) {
-        integral = graded_picard_point_update(field, point, native_picard_model<Model>(phi0), native_picard_model<Model>(ta));
         retain_update("refinement_fphi", "refinement_phi", iteration);
         const auto new_errors = picard_component_radii(native_picard_model<Model>(phi));
         if (solver.maximum_error_refinement_iterations() != 0u &&
@@ -417,8 +442,10 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     }
     graded_picard_diagnostic(diagnostics, "final", iteration, phi);
     auto native_trial_radii = trial_radii;
-    return {h, field, mapping, chart, std::move(inclusion), std::move(trial_radii),
-            std::move(updates), std::move(point), std::move(native_update_radii), std::move(native_trial_radii)};
+    auto recurrence = std::make_shared<const IntegrationDetail::TypedGradedPicardRecurrence<Model>>(
+        field, native_picard_model<Model>(phi0), native_picard_model<Model>(ta), std::move(previous), std::move(point));
+    return {h, field, mapping, chart, std::move(recurrence), std::move(trial_radii),
+            std::move(native_update_radii), std::move(native_trial_radii)};
 }
 
 //! \brief Construct the trial-state rectangle and check the admissible bounds.
@@ -432,7 +459,7 @@ std::optional<typename Model::RangeType> graded_picard_trial_box(
     using Raw = PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
     using RangeInterval = typename RangeBox::IntervalType;
-    const auto precision = candidate.point.precision();
+    const auto precision = candidate.point().precision();
     const auto& chart = candidate.reference_chart;
     // Validate the supplied constraint before any native tube arithmetic.
     if constexpr (std::is_same_v<Raw, FloatMP>) {
@@ -443,9 +470,9 @@ std::optional<typename Model::RangeType> graded_picard_trial_box(
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Graded Picard observation outside the reference chart");
     const Raw zero(0u, precision);
-    if (candidate.inclusion.previous.precision() != precision)
+    if (candidate.previous().front().precision() != precision)
         throw std::invalid_argument("Incompatible native graded Picard initial point precision");
-    RangeBox solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    RangeBox solution_box(candidate.previous().front().range(tube, BoundingMethod::Bernstein, 0u));
     const RangeBox native_initial = native_states != nullptr
         ? *native_states : RangeBox(UpperBoxType(observation), precision);
     if (solution_box.dimension() != observation.dimension() ||
@@ -507,12 +534,12 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     using namespace IntegrationDetail;
     using Raw = PicardRaw<Model>;
     using Bounds = typename Model::ValidatedNumericType;
-    const auto precision = candidate.point.precision();
+    const auto precision = candidate.point().precision();
     const auto& chart = candidate.reference_chart;
     const Raw zero(0u, precision);
     const Raw H = Bounds(candidate.duration, precision).upper_raw();
-    if (!(H > zero) || !is_finite(H) || candidate.updates.empty() ||
-        candidate.native_update_radii.size() != candidate.updates.size() ||
+    if (!(H > zero) || !is_finite(H) || candidate.previous().empty() ||
+        candidate.native_update_radii.size() != candidate.previous().size() ||
         candidate.native_trial_radii.size() != candidate.trial_radii.size())
         return std::nullopt;
     // The independently adjustable defect trial must not be substituted for
@@ -523,35 +550,31 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
             !(candidate.native_trial_radii[i] == candidate.trial_radii[i]))
             return std::nullopt;
     const auto tube = product(chart.initial, chart.time, chart.parameters);
-    if (!definitely(subset(tube, candidate.point.domain())) ||
-        !definitely(candidate.point.domain() == candidate.inclusion.previous.domain()))
+    if (!definitely(subset(tube, candidate.point().domain())) ||
+        !definitely(candidate.point().domain() == candidate.previous().front().domain()))
         return std::nullopt;
     // The first retained previous point is the initial recurrence centre.
     // The next retained previous point (or final point) is its actual image.
-    const auto& image = candidate.updates.size() > 1u
-        ? candidate.updates[1u].previous : candidate.point;
-    if (!picard_tube_refines(candidate.updates.front().previous, candidate.native_trial_radii,
-            candidate.inclusion.previous, candidate.native_trial_radii) ||
-        !picard_tube_refines(candidate.inclusion.previous, candidate.native_trial_radii,
-            candidate.updates.front().previous, candidate.native_trial_radii) ||
-        !picard_tube_refines(image, candidate.native_update_radii.front(),
-            candidate.inclusion.previous, candidate.native_trial_radii))
+    const auto& image = candidate.previous().size() > 1u
+        ? candidate.previous()[1u] : candidate.point();
+    if (!picard_tube_refines(image, candidate.native_update_radii.front(),
+            candidate.previous().front(), candidate.native_trial_radii))
         return std::nullopt;
     auto solution_box = graded_picard_trial_box(candidate, chart.initial, tube);
     if (!solution_box) return std::nullopt;
     const auto differential = picard_tube_differential<Model>(
         candidate.field, tube, *solution_box, *solution_box, precision);
     if (!differential) return std::nullopt;
-    for (SizeType i = 0u; i != candidate.point.result_size(); ++i) {
+    for (SizeType i = 0u; i != candidate.point().result_size(); ++i) {
         const auto magnitude = mag((*differential)[i].value()).raw();
         if (magnitude.precision() != precision || !is_finite(magnitude)) return std::nullopt;
-        for (SizeType j = 0u; j != candidate.point.result_size(); ++j) {
+        for (SizeType j = 0u; j != candidate.point().result_size(); ++j) {
             const auto derivative = mag((*differential)[i].gradient()[j]).raw();
             if (derivative.precision() != precision || !is_finite(derivative)) return std::nullopt;
         }
     }
     const auto& final_radii = candidate.native_update_radii.back();
-    if (!picard_tube_refines(candidate.point, final_radii, candidate.point, final_radii))
+    if (!picard_tube_refines(candidate.point(), final_radii, candidate.point(), final_radii))
         return std::nullopt;
     return TypedTaylorPicardLeafEvidence<Model>{std::move(*solution_box), final_radii};
 }
@@ -574,17 +597,18 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     using namespace IntegrationDetail;
     using Raw = PicardRaw<Model>;
     using Bounds = typename Model::ValidatedNumericType;
-    const auto precision = candidate.point.precision();
+    const auto precision = candidate.point().precision();
     const auto& chart = candidate.reference_chart;
     const auto tube = product(observation, chart.time,
         observed_parameters ? *observed_parameters : chart.parameters);
     const Raw H = Bounds(candidate.duration, precision).upper_raw();
     const Raw zero(0u, precision);
-    if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
+    if (!(H > zero) || !is_finite(H) || candidate.previous().empty()) return std::nullopt;
     auto trial_box = graded_picard_trial_box(candidate, observation, tube, native_states);
     if (!trial_box) return std::nullopt;
     auto& solution_box = *trial_box;
-    auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
+    const auto& defects = candidate.defects();
+    auto errors = picard_propagate(candidate.field, defects.inclusion, tube,
         solution_box, H, candidate.trial_radii, native_parameters);
     if (!errors) return std::nullopt;
     for (SizeType i = 0u; i != errors->size(); ++i)
@@ -592,8 +616,8 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
 
     // The invariant tube now encloses the true solution. Its image under
     // the integral operator gives the (possibly tighter) starting errors.
-    for (SizeType k = 0u; k != candidate.updates.size(); ++k) {
-        auto next = picard_propagate(candidate.field, candidate.updates[k], tube,
+    for (SizeType k = 0u; k != candidate.previous().size(); ++k) {
+        auto next = picard_propagate(candidate.field, defects.updates[k], tube,
             solution_box, H, *errors, native_parameters);
         if (!next) return std::nullopt;
         if (k == 0u) {
@@ -622,7 +646,7 @@ evaluate_mp_graded_picard_direct_leaf(
     const IntegrationDetail::MPGradedPicardStepCandidate& candidate,
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
-    const auto precision = candidate.point.precision();
+    const auto precision = candidate.point().precision();
     (void)IntegrationDetail::enclosing_function_chart(states, candidate.reference_chart.initial, precision);
     (void)IntegrationDetail::enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
     return evaluate_graded_picard_direct(candidate);
@@ -680,7 +704,7 @@ IntegrationDetail::evaluate_mp_graded_picard_native_observation(
     const MPGradedPicardStepCandidate& candidate,
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
-    const auto precision = candidate.point.precision();
+    const auto precision = candidate.point().precision();
     const auto initial = enclosing_function_chart(states, candidate.reference_chart.initial, precision);
     const auto parameter_chart = enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
     return evaluate_graded_picard_observation(candidate, initial, &parameter_chart, &parameters, &states);

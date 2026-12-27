@@ -7082,7 +7082,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         graded_solver.set_function_factory(factory);
         graded_solver.set_maximum_error_refinement_iterations(2u);
         const auto graded = prepare_mp_graded_picard_candidate(graded_solver, field, mapping, chart);
-        ARIADNE_TESTING_REQUIRE(graded.updates.size() >= 2u);
+        ARIADNE_TESTING_REQUIRE(graded.defects().updates.size() >= 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(graded.trial_radii.size(), 1u);
         ARIADNE_TESTING_EXPECT_EQUAL(graded.trial_radii[0u].precision(), precision);
         const ExactBoxType reference = product(initial, ExactIntervalType(-h, h), ExactBoxType(0u));
@@ -7098,10 +7098,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(is_finite(update.defect.model(0u).error().raw()));
         };
         check_point(finite.point);
-        check_point(graded.point);
-        check_update(graded.inclusion);
+        check_point(graded.point());
+        check_update(graded.defects().inclusion);
         for (const auto& update : finite.updates) check_update(update);
-        for (const auto& update : graded.updates) check_update(update);
+        for (const auto& update : graded.defects().updates) check_update(update);
 
         // At t=0 every integral update is the exact initial coordinate.
         // Its difference from the next retained point must be enclosed by
@@ -7119,7 +7119,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }
         };
         check_defects(finite);
-        check_defects(graded);
+        // Use the identical retained evidence interface for the lazy
+        // graded defects and the eager ordinary Picard defects.
+        struct GradedDefectView {
+            const std::vector<TypedPicardUpdateEvidence<MPModel>>& updates;
+            const MPModel& point;
+        };
+        check_defects(GradedDefectView{graded.defects().updates, graded.point()});
     }
 
     //! \brief Finite Picard induction certifies the original MP point on exact observed rectangles.
@@ -7243,10 +7249,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             return true;
         };
         const auto check_stationary = [&](const auto& candidate) {
-            ARIADNE_TESTING_REQUIRE(candidate.updates.size() == 2u);
-            ARIADNE_TESTING_PROVE(equal_point(candidate.inclusion.previous, candidate.updates[0u].previous));
-            ARIADNE_TESTING_PROVE(equal_point(candidate.updates[0u].previous, candidate.updates[1u].previous));
-            ARIADNE_TESTING_PROVE(equal_point(candidate.updates[1u].previous, candidate.point));
+            ARIADNE_TESTING_REQUIRE(candidate.previous().size() == 2u);
+            ARIADNE_TESTING_PROVE(equal_point(candidate.previous()[0u], candidate.previous()[1u]));
+            ARIADNE_TESTING_PROVE(equal_point(candidate.previous()[1u], candidate.point()));
         };
         const Raw zero(0u, precision);
         // Linear dyadic field, matching seed centre, hard degree two and
@@ -7266,7 +7271,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto proof = direct(exact_candidate);
         ARIADNE_TESTING_REQUIRE(proof.has_value());
         using B = typename Model::ValidatedNumericType;
-        auto certified = exact_candidate.point;
+        auto certified = exact_candidate.point();
         certified.model(0u).set_error(Error<Raw>(proof->radii[0u]));
         for (const auto& endpoint : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
             const B sample(Dyadic(endpoint), precision);
@@ -7293,8 +7298,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     return NumericalProducerTestAccess::producer(solver, limit);
             }();
             const ValidatedIntegrationRequest request(constant_field, exact_candidate.mapping, suggest(h));
-            const auto prepared = producer->generate(
-                FixedNumericalRequest(NumericalProducerTestAccess::fixed_request(request)), 0u, std::nullopt);
+            AffineStepProfile generation_profile;
+            const auto prepared = [&]() {
+                ScopedAffineStepProfile scope(&generation_profile);
+                return producer->generate(
+                    FixedNumericalRequest(NumericalProducerTestAccess::fixed_request(request)), 0u, std::nullopt);
+            }();
+            const auto auxiliary_stage = static_cast<std::size_t>(AffineProfileStage::PicardAuxiliary);
+            ARIADNE_TESTING_EXPECT_EQUAL(generation_profile.measurements[auxiliary_stage].calls, 0u);
             ARIADNE_TESTING_REQUIRE(prepared != nullptr);
             const auto certify_profiled = [&](const ExactBoxType& domain, const std::optional<Raw>& budget,
                                                bool strict, AffineStepProfile& profile) {
@@ -7307,6 +7318,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(native_parameter_proof_status(root, std::optional<Raw>(limit)) ==
                                   NativeParameterProofStatus::Certified);
             ARIADNE_TESTING_EXPECT_EQUAL(root_profile.measurements[defect_stage].calls, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(root_profile.measurements[auxiliary_stage].calls, 0u);
 
             // Strict zero is deliberately impossible: even a valid direct
             // proof must try the fallback on the same candidate and domain.
@@ -7315,12 +7327,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(native_parameter_proof_status(strict_proof, std::optional<Raw>(zero), true) ==
                                   NativeParameterProofStatus::AboveTolerance);
             ARIADNE_TESTING_PROVE(strict_profile.measurements[defect_stage].calls > 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[auxiliary_stage].calls, exact_candidate.previous().size());
 
             AffineStepProfile leaf_profile;
             const auto leaf = certify_profiled(initial.split(0u).first, std::optional<Raw>(limit), false, leaf_profile);
             ARIADNE_TESTING_PROVE(native_parameter_proof_status(leaf, std::optional<Raw>(limit)) ==
                                   NativeParameterProofStatus::Certified);
             ARIADNE_TESTING_PROVE(leaf_profile.measurements[defect_stage].calls > 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaf_profile.measurements[auxiliary_stage].calls, 0u);
         }
 
         auto inadmissible = exact_candidate;
@@ -7333,7 +7347,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         insufficient_image.native_update_radii[0u][0u] = Raw(0.125_x, precision);
         ARIADNE_TESTING_PROVE(!direct(insufficient_image).has_value());
 
-        ARIADNE_TESTING_REQUIRE(candidate.native_update_radii.size() == candidate.updates.size());
+        ARIADNE_TESTING_REQUIRE(candidate.native_update_radii.size() == candidate.previous().size());
         for (const auto& radii : candidate.native_update_radii) {
             ARIADNE_TESTING_REQUIRE(radii.size() == 1u);
             ARIADNE_TESTING_PROVE(radii[0u].precision() == precision);
@@ -7341,28 +7355,28 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(radii[0u] >= zero);
         }
         // A degree/term-count match alone would not detect a changed coefficient.
-        auto shifted = candidate.point;
+        auto shifted = candidate.point();
         const MultiIndex constant_index(shifted.argument_size());
         auto& expansion = shifted.model(0u).expansion();
         expansion.set(constant_index, Raw(0.5_x, precision));
-        ARIADNE_TESTING_PROVE(!equal_point(candidate.point, shifted));
+        ARIADNE_TESTING_PROVE(!equal_point(candidate.point(), shifted));
 
         // A non-centred supplied seed delays stationarity: the order-two
         // time-squared coefficient still depends on the seed's centre.
         auto offset_chart = chart;
         offset_chart.supplied_bound = UpperBoxType{{0.0_x, 0.5_x}};
         const auto offset = generate(field, offset_chart, zero);
-        ARIADNE_TESTING_REQUIRE(offset.updates.size() == 2u);
-        ARIADNE_TESTING_PROVE(!equal_point(offset.updates[0u].previous, offset.updates[1u].previous));
-        ARIADNE_TESTING_PROVE(equal_point(offset.updates[1u].previous, offset.point));
+        ARIADNE_TESTING_REQUIRE(offset.previous().size() == 2u);
+        ARIADNE_TESTING_PROVE(!equal_point(offset.previous()[0u], offset.previous()[1u]));
+        ARIADNE_TESTING_PROVE(equal_point(offset.previous()[1u], offset.point()));
 
         // A positive absolute threshold actually removes a retained term.
         // Test the observed centre equality independently of the zero-threshold run.
         const auto thresholded = generate(field, chart, Raw(0x1p-12_x, precision));
         check_stationary(thresholded);
-        ARIADNE_TESTING_PROVE(!equal_point(candidate.point, thresholded.point));
-        ARIADNE_TESTING_PROVE(thresholded.point.model(0u).number_of_terms() <
-                              candidate.point.model(0u).number_of_terms());
+        ARIADNE_TESTING_PROVE(!equal_point(candidate.point(), thresholded.point()));
+        ARIADNE_TESTING_PROVE(thresholded.point().model(0u).number_of_terms() <
+                              candidate.point().model(0u).number_of_terms());
 
         // Test every output component of a coupled nonlinear polynomial.
         const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
@@ -7372,10 +7386,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                             ExactIntervalType(0u, h), ExactBoxType(0u), std::nullopt};
         const auto nonlinear = generate(coupled, coupled_chart, zero);
         check_stationary(nonlinear);
-        auto changed_second = nonlinear.point;
+        auto changed_second = nonlinear.point();
         const MultiIndex second_constant(changed_second.argument_size());
         changed_second.model(1u).expansion().set(second_constant, Raw(0.5_x, precision));
-        ARIADNE_TESTING_PROVE(!equal_point(nonlinear.point, changed_second));
+        ARIADNE_TESTING_PROVE(!equal_point(nonlinear.point(), changed_second));
 
         // Direct inclusion must distinguish a changed centre from a
         // smaller radius. Use exactly representable differences on the
@@ -7383,35 +7397,35 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const std::vector<Raw> narrow{Raw(0.03125_x, precision)};
         const std::vector<Raw> wide{Raw(0.125_x, precision)};
         const std::vector<Raw> equal{Raw(0.0625_x, precision)};
-        ARIADNE_TESTING_PROVE(picard_tube_refines(candidate.point, narrow, candidate.point, wide));
-        ARIADNE_TESTING_PROVE(picard_tube_refines(candidate.point, equal, candidate.point, equal));
-        ARIADNE_TESTING_PROVE(!picard_tube_refines(candidate.point, wide, candidate.point, narrow));
-        ARIADNE_TESTING_PROVE(!picard_tube_refines(shifted, narrow, candidate.point, wide));
+        ARIADNE_TESTING_PROVE(picard_tube_refines(candidate.point(), narrow, candidate.point(), wide));
+        ARIADNE_TESTING_PROVE(picard_tube_refines(candidate.point(), equal, candidate.point(), equal));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(candidate.point(), wide, candidate.point(), narrow));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(shifted, narrow, candidate.point(), wide));
 
-        auto slightly_shifted = candidate.point;
-        ARIADNE_TESTING_PROVE(candidate.point.model(0u).expansion().get(constant_index) == Raw(0.1875_x, precision));
+        auto slightly_shifted = candidate.point();
+        ARIADNE_TESTING_PROVE(candidate.point().model(0u).expansion().get(constant_index) == Raw(0.1875_x, precision));
         slightly_shifted.model(0u).expansion().set(constant_index, Raw(0.21875_x, precision));
-        ARIADNE_TESTING_PROVE(!equal_point(candidate.point, slightly_shifted));
-        ARIADNE_TESTING_PROVE(picard_tube_refines(slightly_shifted, narrow, candidate.point, wide));
-        ARIADNE_TESTING_PROVE(!picard_tube_refines(slightly_shifted, equal, candidate.point, equal));
-        auto nonpoint = candidate.point;
+        ARIADNE_TESTING_PROVE(!equal_point(candidate.point(), slightly_shifted));
+        ARIADNE_TESTING_PROVE(picard_tube_refines(slightly_shifted, narrow, candidate.point(), wide));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(slightly_shifted, equal, candidate.point(), equal));
+        auto nonpoint = candidate.point();
         nonpoint.model(0u).set_error(Error<Raw>(narrow[0u]));
-        ARIADNE_TESTING_PROVE(!picard_tube_refines(nonpoint, narrow, candidate.point, wide));
+        ARIADNE_TESTING_PROVE(!picard_tube_refines(nonpoint, narrow, candidate.point(), wide));
         const std::vector<Raw> missing;
         ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-            picard_tube_refines(candidate.point, missing, candidate.point, wide));
+            picard_tube_refines(candidate.point(), missing, candidate.point(), wide));
 
         // Analytic composition can depend on the input remainder through
         // approximation choices. Observe actual centre equality, without
         // imposing the polynomial-case hypothesis on this field.
         const ValidatedVectorMultivariateFunction analytic(EffectiveVectorMultivariateFunction{sin(x)});
         const auto analytic_candidate = generate(analytic, chart, zero);
-        ARIADNE_TESTING_REQUIRE(analytic_candidate.updates.size() == 2u);
+        ARIADNE_TESTING_REQUIRE(analytic_candidate.previous().size() == 2u);
         ARIADNE_TESTING_REQUIRE(analytic_candidate.native_update_radii.size() == 2u);
-        const bool stationary = equal_point(analytic_candidate.updates[0u].previous,
-                                            analytic_candidate.updates[1u].previous);
-        const bool inclusion = picard_tube_refines(analytic_candidate.updates[1u].previous,
-            analytic_candidate.native_update_radii[0u], analytic_candidate.updates[0u].previous,
+        const bool stationary = equal_point(analytic_candidate.previous()[0u],
+                                            analytic_candidate.previous()[1u]);
+        const bool inclusion = picard_tube_refines(analytic_candidate.previous()[1u],
+            analytic_candidate.native_update_radii[0u], analytic_candidate.previous()[0u],
             analytic_candidate.trial_radii);
         ARIADNE_TESTING_NOTE("Analytic graded Picard: precision=" << precision
             << " stationary=" << stationary << " direct inclusion=" << inclusion);
@@ -7454,7 +7468,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_EXPECT_EQUAL(proof->solution_bound[0u].upper_bound().raw().precision(), precision);
                 ARIADNE_TESTING_PROVE(is_finite(proof->radii[0u]));
                 ARIADNE_TESTING_PROVE(proof->radii[0u] > FloatMP(0u, precision));
-                auto point = candidate.point;
+                auto point = candidate.point();
                 point.model(0u).set_error(FloatMPError(proof->radii[0u]));
                 using B = FloatMPBounds;
                 for (const auto& coordinate : {observed[0u].lower_bound(), observed[0u].upper_bound()}) {
@@ -7465,7 +7479,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         ARIADNE_TESTING_PROVE(refines(expected, cast_singleton(proof->solution_bound[0u])));
                     }
                 }
-                ARIADNE_TESTING_EXPECT_EQUAL(candidate.point.model(0u).error().raw(), FloatMP(0u, precision));
+                ARIADNE_TESTING_EXPECT_EQUAL(candidate.point().model(0u).error().raw(), FloatMP(0u, precision));
             }
             const ExactBoxType outside{{0.0_x, 0.25_x}};
             ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
@@ -7569,7 +7583,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_PROVE(refines((*direct)[i], cast_singleton(ap->solution_bound[i])));
                 }
                 auto pa = a.point;
-                auto pb = b.point;
+                auto pb = b.point();
                 pa.model(0u).set_error(FloatMPError(ap->radii[0u]));
                 pb.model(0u).set_error(FloatMPError(bp->radii[0u]));
                 ARIADNE_TESTING_EXPECT_EQUAL(ap->radii[0u].precision(), precision);
