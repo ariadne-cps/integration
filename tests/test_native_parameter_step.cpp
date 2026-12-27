@@ -7327,7 +7327,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(native_parameter_proof_status(strict_proof, std::optional<Raw>(zero), true) ==
                                   NativeParameterProofStatus::AboveTolerance);
             ARIADNE_TESTING_PROVE(strict_profile.measurements[defect_stage].calls > 0u);
-            ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[auxiliary_stage].calls, exact_candidate.previous().size());
+            // The constant-field points and defects are identical: one
+            // auxiliary integral and one observed kernel suffice for every
+            // remainder update, including the initial self-inclusion.
+            ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[auxiliary_stage].calls, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[defect_stage].calls, 1u);
 
             AffineStepProfile leaf_profile;
             const auto leaf = certify_profiled(initial.split(0u).first, std::optional<Raw>(limit), false, leaf_profile);
@@ -7360,6 +7364,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         auto& expansion = shifted.model(0u).expansion();
         expansion.set(constant_index, Raw(0.5_x, precision));
         ARIADNE_TESTING_PROVE(!equal_point(candidate.point(), shifted));
+        ARIADNE_TESTING_PROVE(same_picard_model(candidate.point(), candidate.point()));
+        ARIADNE_TESTING_PROVE(!same_picard_model(candidate.point(), shifted));
+        auto different_error = candidate.point();
+        different_error.model(0u).set_error(Error<Raw>(Raw(0.03125_x, precision)));
+        ARIADNE_TESTING_PROVE(!same_picard_model(candidate.point(), different_error));
 
         // A non-centred supplied seed delays stationarity: the order-two
         // time-squared coefficient still depends on the seed's centre.

@@ -132,6 +132,35 @@ bool picard_refinement_improved(const std::vector<Raw>& before,
     return improved;
 }
 
+//! \brief Exact equality of finite stored native models on the same chart.
+//! \details Used only to reuse validated numerical evidence for the same
+//! represented polynomial and error. Degree, term count and approximate
+//! coefficient equality are deliberately insufficient.
+template<class Model>
+bool same_picard_model(const Model& a, const Model& b) {
+    using Raw = PicardRaw<Model>;
+    const auto precision = a.precision();
+    if (b.precision() != precision || !definitely(a.domain() == b.domain()) ||
+        a.result_size() != b.result_size()) return false;
+    for (SizeType i = 0u; i != a.result_size(); ++i) {
+        const auto& left = a.model(i);
+        const auto& right = b.model(i);
+        if (left.precision() != precision || right.precision() != precision ||
+            !is_finite(left.error().raw()) || !is_finite(right.error().raw()) ||
+            !(left.error().raw() == right.error().raw())) return false;
+        for (const auto& term : left.expansion()) {
+            const Raw coefficient = term.coefficient();
+            if (!is_finite(coefficient)) return false;
+        }
+        for (const auto& term : right.expansion()) {
+            const Raw coefficient = term.coefficient();
+            if (!is_finite(coefficient)) return false;
+        }
+        if (!same(left.expansion(), right.expansion())) return false;
+    }
+    return true;
+}
+
 //! \brief Sufficient inclusion of two native Taylor tubes on one identical chart.
 //! \details Radii are taken separately from the point models. Equal stored
 //! expansions need only a radius comparison; otherwise reuse Function's
@@ -420,6 +449,96 @@ auto picard_tube_differential(const ValidatedVectorMultivariateFunction& field,
     return field.differential(values, 1u);
 }
 
+//! \brief Fixed native evidence for a Picard remainder update on one observation.
+//! \details The defect and Jacobian bounds do not depend on the input radii.
+//! Keep duration and the same upward arithmetic ordering in each application.
+template<class Raw>
+struct TypedPicardRadiusKernel {
+    Raw duration;
+    std::vector<Raw> derivatives;
+    std::vector<Raw> defects;
+
+    std::optional<std::vector<Raw>> apply(const std::vector<Raw>& errors) const {
+        const auto precision = duration.precision();
+        const SizeType n = defects.size();
+        if (errors.size() != n)
+            throw std::invalid_argument("Incompatible native Picard input radius dimension");
+        const Raw zero(0u, precision);
+        for (const auto& error : errors) {
+            if (error.precision() != precision)
+                throw std::invalid_argument("Incompatible native Picard input radius precision");
+            if (!is_finite(error) || error < zero) return std::nullopt;
+        }
+        std::vector<Raw> next(n, zero);
+        for (SizeType i = 0u; i != n; ++i) {
+            Raw composition_error(0u, precision);
+            for (SizeType j = 0u; j != n; ++j)
+                composition_error = add(up, composition_error, mul(up, derivatives[i*n+j], errors[j]));
+            next[i] = add(up, defects[i], mul(up, duration, composition_error));
+            if (!is_finite(next[i])) return std::nullopt;
+        }
+        return next;
+    }
+};
+
+//! \brief Prepare the fixed defect and state-Jacobian bounds for one observation.
+template<class Model>
+std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> prepare_picard_radius_kernel(
+    const ValidatedVectorMultivariateFunction& field,
+    const TypedPicardUpdateEvidence<Model>& update,
+    const ExactBoxType& tube, const typename Model::RangeType& solution_box,
+    const PicardRaw<Model>& H,
+    const typename Model::RangeType* native_parameters = nullptr) {
+    using Raw = PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    const auto precision = update.previous.precision();
+    const SizeType n = update.previous.result_size();
+    const Raw zero(0u, precision);
+    if (update.defect.precision() != precision || H.precision() != precision)
+        throw std::invalid_argument("Incompatible native Picard propagation precision");
+    if (solution_box.dimension() != n || update.defect.result_size() != n ||
+        field.result_size() != n || tube.dimension() <= n ||
+        (field.argument_size() != tube.dimension() && field.argument_size() != tube.dimension() - 1u))
+        throw std::invalid_argument("Incompatible native Picard propagation dimensions");
+    if (!is_finite(H) || !(H > zero)) return std::nullopt;
+    const auto valid_interval = [&](const auto& interval) {
+        return picard_observation_interval_valid(interval, precision);
+    };
+    for (SizeType i = 0u; i != n; ++i)
+        if (!valid_interval(solution_box[i])) return std::nullopt;
+    const RangeBox point_range = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
+        return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    }();
+    ARIADNE_PRECONDITION(point_range.dimension() == n);
+    const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
+        precision, native_parameters);
+    if (!jacobian) return std::nullopt;
+    const auto defects = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
+        return update.defect.range(tube, BoundingMethod::Bernstein, 0u);
+    }();
+    TypedPicardRadiusKernel<Raw> kernel{H, {}, {}};
+    kernel.derivatives.reserve(n*n);
+    kernel.defects.reserve(n);
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            const auto derivative_bound = mag((*jacobian)[i].gradient()[j]).raw();
+            if (derivative_bound.precision() != precision)
+                throw std::logic_error("Native Picard Jacobian changed precision");
+            if (!is_finite(derivative_bound)) return std::nullopt;
+            kernel.derivatives.push_back(derivative_bound);
+        }
+        if (!valid_interval(defects[i])) return std::nullopt;
+        const auto defect_bound = mag(defects[i]).raw();
+        if (defect_bound.precision() != precision)
+            throw std::logic_error("Native Picard defect changed precision");
+        if (!is_finite(defect_bound)) return std::nullopt;
+        kernel.defects.push_back(defect_bound);
+    }
+    return kernel;
+}
+
 //! \brief One native Picard integral error propagation on a forward slab.
 //! \details The Jacobian covers both the input point and every admissible
 //! solution (or trial function) value. This bounds the integral difference,
@@ -433,7 +552,6 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     const std::vector<IntegrationDetail::PicardRaw<Model>>& errors,
     const typename Model::RangeType* native_parameters = nullptr) {
     using Raw = IntegrationDetail::PicardRaw<Model>;
-    using RangeBox = typename Model::RangeType;
     const auto precision = update.previous.precision();
     const SizeType n = errors.size();
     const Raw zero(0u, precision);
@@ -452,41 +570,9 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
             throw std::invalid_argument("Incompatible native Picard input radius precision");
         if (!is_finite(error) || error < zero) return std::nullopt;
     }
-    const auto valid_interval = [&](const auto& interval) {
-        return picard_observation_interval_valid(interval, precision);
-    };
-    for (SizeType i = 0u; i != n; ++i)
-        if (!valid_interval(solution_box[i])) return std::nullopt;
-    const RangeBox point_range = [&]() {
-        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
-        return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
-    }();
-    ARIADNE_PRECONDITION(point_range.dimension() == n);
-    const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
-        precision, native_parameters);
-    if (!jacobian) return std::nullopt;
-    const auto defects = [&]() {
-        AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
-        return update.defect.range(tube, BoundingMethod::Bernstein, 0u);
-    }();
-    std::vector<Raw> next(n, Raw(0u, precision));
-    for (SizeType i = 0u; i != n; ++i) {
-        Raw composition_error(0u, precision);
-        for (SizeType j = 0u; j != n; ++j) {
-            const auto derivative_bound = mag((*jacobian)[i].gradient()[j]).raw();
-            if (derivative_bound.precision() != precision)
-                throw std::logic_error("Native Picard Jacobian changed precision");
-            if (!is_finite(derivative_bound)) return std::nullopt;
-            composition_error = add(up, composition_error, mul(up, derivative_bound, errors[j]));
-        }
-        if (!valid_interval(defects[i])) return std::nullopt;
-        const auto defect_bound = mag(defects[i]).raw();
-        if (defect_bound.precision() != precision)
-            throw std::logic_error("Native Picard defect changed precision");
-        next[i] = add(up, defect_bound, mul(up, H, composition_error));
-        if (!is_finite(next[i])) return std::nullopt;
-    }
-    return next;
+    const auto kernel = prepare_picard_radius_kernel(field, update, tube, solution_box, H, native_parameters);
+    if (!kernel) return std::nullopt;
+    return kernel->apply(errors);
 }
 
 } // namespace Ariadne::IntegrationDetail

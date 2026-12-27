@@ -359,7 +359,7 @@ IntegrationDetail::TypedGradedPicardRecurrence<Model>::defects() const {
         TypedGradedPicardDefects<Model> result{{_previous.front(), integral - reference}, {}};
         result.updates.reserve(_previous.size());
         for (SizeType k = 0u; k != _previous.size(); ++k) {
-            if (k != 0u)
+            if (k != 0u && !same_picard_model(_previous[k-1u], _previous[k]))
                 integral = graded_picard_point_update(_field, _previous[k], _identity, _suffix);
             auto next = k + 1u == _previous.size() ? _point : _previous[k + 1u];
             next.set_properties(unswept);
@@ -608,17 +608,27 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     if (!trial_box) return std::nullopt;
     auto& solution_box = *trial_box;
     const auto& defects = candidate.defects();
-    auto errors = picard_propagate(candidate.field, defects.inclusion, tube,
-        solution_box, H, candidate.trial_radii, native_parameters);
+    auto kernel = prepare_picard_radius_kernel(candidate.field, defects.inclusion, tube,
+        solution_box, H, native_parameters);
+    if (!kernel) return std::nullopt;
+    auto errors = kernel->apply(candidate.trial_radii);
     if (!errors) return std::nullopt;
     for (SizeType i = 0u; i != errors->size(); ++i)
         if ((*errors)[i] > candidate.trial_radii[i]) return std::nullopt;
 
     // The invariant tube now encloses the true solution. Its image under
     // the integral operator gives the (possibly tighter) starting errors.
+    const auto* previous = &defects.inclusion;
     for (SizeType k = 0u; k != candidate.previous().size(); ++k) {
-        auto next = picard_propagate(candidate.field, defects.updates[k], tube,
-            solution_box, H, *errors, native_parameters);
+        const auto& update = defects.updates[k];
+        if (!same_picard_model(previous->previous, update.previous) ||
+            !same_picard_model(previous->defect, update.defect)) {
+            kernel = prepare_picard_radius_kernel(candidate.field, update, tube,
+                solution_box, H, native_parameters);
+            if (!kernel) return std::nullopt;
+        }
+        previous = &update;
+        auto next = kernel->apply(*errors);
         if (!next) return std::nullopt;
         if (k == 0u) {
             for (SizeType i = 0u; i != next->size(); ++i)
