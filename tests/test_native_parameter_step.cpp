@@ -9800,8 +9800,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), start);
                     ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
                     ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->template native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->template native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
                     const auto* endpoint = dynamic_cast<const M*>(result->evolve_model().raw_pointer());
                     ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
                     ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
