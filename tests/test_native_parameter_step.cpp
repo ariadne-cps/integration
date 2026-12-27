@@ -7331,7 +7331,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             << " stationary=" << stationary << " direct inclusion=" << inclusion);
         if (stationary) {
             ARIADNE_TESTING_EXPECT_EQUAL(inclusion,
-                analytic_candidate.native_update_radii[0u][0u] <= analytic_candidate.trial_radii[0u]);
+                definitely(analytic_candidate.native_update_radii[0u][0u] <= analytic_candidate.trial_radii[0u]));
         }
 
     }
