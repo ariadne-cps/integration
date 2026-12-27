@@ -410,7 +410,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     }
 
     //! \brief Directional certificates are native, carried across a changed chart, and independent of the controller.
-    void test_native_mp_directional_continuation() {
+    void check_native_mp_directional_continuation(const IntegratorBase& prototype) {
         using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
         using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -425,8 +425,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
                 precision, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, precision));
             const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
-            TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
-                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            const std::unique_ptr<IntegratorBase> owned(prototype.clone());
+            auto& solver = *owned;
             solver.set_function_factory(factory);
             auto first_coordinate = Scalar::coordinate(chart, 0u, sweeper);
             first_coordinate.model().set_error(FloatMPError(radius));
@@ -502,6 +502,17 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 }
             }
         }
+    }
+
+    //! \brief Exercise directional continuation across all seven production equation methods.
+    void test_native_mp_directional_continuation() {
+        TaylorPicardIntegrator picard(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        check_native_mp_directional_continuation(picard);
+        Ariadne::Testing::for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr)
+                check_native_mp_directional_continuation(prototype);
+        });
     }
 
     //! \brief Force one temporal retry with a known native scalar radius.
