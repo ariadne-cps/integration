@@ -9712,7 +9712,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Solver families sharing the odd-cubic fresh partition fixture.
-    enum class OddCubicPartitionFamily { Series, Picard, SelfBounding };
+    enum class OddCubicPartitionFamily { Series, Picard, SelfBounding, Gronwall };
 
     //! \brief Distinguish genuine MP leaf accuracy from global candidate availability.
     //! \details Use the odd cubic carried chart of the existing DP regressions.
@@ -9877,13 +9877,19 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 check(ordinary);
                 check(graded);
             } else {
-                ClassicalProbe classical(StepMaximumError(1.0), Order(1u));
+                if (family == OddCubicPartitionFamily::Series) {
+                    ClassicalProbe classical(StepMaximumError(1.0), Order(1u));
+                    check(classical);
+                }
                 GradedProbe graded(StepMaximumError(1.0));
                 graded.set_minimum_spacial_order(1u);
                 graded.set_maximum_spacial_order(1u);
                 graded.set_minimum_temporal_order(1u);
                 graded.set_maximum_temporal_order(1u);
-                check(classical);
+                if (family == OddCubicPartitionFamily::Gronwall) {
+                    graded.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+                    graded.set_gronwall_residual_evaluation_degree(3u);
+                }
                 check(graded);
             }
         }
@@ -9902,6 +9908,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     //! \brief Self-bounding SERIES: genuine self-inclusion and strict accuracy.
     void test_mp_self_bounding_fresh_partition() {
         check_mp_odd_cubic_fresh_partition(OddCubicPartitionFamily::SelfBounding);
+    }
+
+    //! \brief Direct Gronwall: fresh subdivision driven by the actual defect certificate.
+    void test_mp_graded_gronwall_fresh_partition() {
+        check_mp_odd_cubic_fresh_partition(OddCubicPartitionFamily::Gronwall);
     }
 
     void test_mp_classical_series_public_continuation() {
@@ -11690,6 +11701,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_series_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_fresh_partition);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
