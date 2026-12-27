@@ -7206,7 +7206,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    //! \brief Native graded Picard proves its own invariant tube and refinement.
     //! \brief Inspect stored polynomials from the actual graded producer recurrence.
     template<class Raw, class Model>
     void check_graded_picard_stabilisation(typename Raw::PrecisionType precision) {
@@ -7215,37 +7214,75 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const StepSizeType h(0.03125_x);
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
-        const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, 2u, Raw(0u, precision));
-        const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(sweeper));
-        const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(initial, sweeper));
-        GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(2u));
-        solver.set_function_factory(factory);
-        solver.set_maximum_error_refinement_iterations(1u);
         const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), std::nullopt};
-        const auto candidate = [&]() {
+        const auto generate = [&](const ValidatedVectorMultivariateFunction& vf,
+                                  const SeriesFlowChart& local_chart, const Raw& threshold) {
+            const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, 2u, threshold);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(sweeper));
+            const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(local_chart.initial, sweeper));
+            GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(2u));
+            solver.set_function_factory(factory);
+            solver.set_maximum_error_refinement_iterations(1u);
             if constexpr (std::is_same_v<Raw, FloatDP>)
-                return prepare_dp_graded_picard_candidate(solver, field, mapping, chart);
+                return prepare_dp_graded_picard_candidate(solver, vf, mapping, local_chart);
             else
-                return prepare_mp_graded_picard_candidate(solver, field, mapping, chart);
-        }();
-        ARIADNE_TESTING_REQUIRE(candidate.updates.size() == 2u);
-        const auto equal_point = [](const Model& a, const Model& b) {
-            return a.precision() == b.precision() &&
-                definitely(a.domain() == b.domain()) &&
-                a.result_size() == b.result_size() &&
-                same(a.model(0u).expansion(), b.model(0u).expansion());
+                return prepare_mp_graded_picard_candidate(solver, vf, mapping, local_chart);
         };
+        const auto equal_point = [](const Model& a, const Model& b) {
+            if (a.precision() != b.precision() || !definitely(a.domain() == b.domain()) ||
+                a.result_size() != b.result_size())
+                return false;
+            for (SizeType i = 0u; i != a.result_size(); ++i)
+                if (!same(a.model(i).expansion(), b.model(i).expansion())) return false;
+            return true;
+        };
+        const auto check_stationary = [&](const auto& candidate) {
+            ARIADNE_TESTING_REQUIRE(candidate.updates.size() == 2u);
+            ARIADNE_TESTING_PROVE(equal_point(candidate.inclusion.previous, candidate.updates[0u].previous));
+            ARIADNE_TESTING_PROVE(equal_point(candidate.updates[0u].previous, candidate.updates[1u].previous));
+            ARIADNE_TESTING_PROVE(equal_point(candidate.updates[1u].previous, candidate.point));
+        };
+        const Raw zero(0u, precision);
         // Linear dyadic field, matching seed centre, hard degree two and
         // zero threshold: all retained coefficients are exactly representable.
-        ARIADNE_TESTING_PROVE(equal_point(candidate.inclusion.previous, candidate.updates[0u].previous));
-        ARIADNE_TESTING_PROVE(equal_point(candidate.updates[0u].previous, candidate.updates[1u].previous));
-        ARIADNE_TESTING_PROVE(equal_point(candidate.updates[1u].previous, candidate.point));
+        const auto candidate = generate(field, chart, zero);
+        check_stationary(candidate);
         // A degree/term-count match alone would not detect a changed coefficient.
         auto shifted = candidate.point;
         const MultiIndex constant_index(shifted.argument_size());
         auto& expansion = shifted.model(0u).expansion();
         expansion.set(constant_index, Raw(0.5_x, precision));
         ARIADNE_TESTING_PROVE(!equal_point(candidate.point, shifted));
+
+        // A non-centred supplied seed delays stationarity: the order-two
+        // time-squared coefficient still depends on the seed's centre.
+        auto offset_chart = chart;
+        offset_chart.supplied_bound = UpperBoxType{{0.0_x, 0.5_x}};
+        const auto offset = generate(field, offset_chart, zero);
+        ARIADNE_TESTING_REQUIRE(offset.updates.size() == 2u);
+        ARIADNE_TESTING_PROVE(!equal_point(offset.updates[0u].previous, offset.updates[1u].previous));
+        ARIADNE_TESTING_PROVE(equal_point(offset.updates[1u].previous, offset.point));
+
+        // A positive absolute threshold actually removes a retained term.
+        // Test the observed centre equality independently of the zero-threshold run.
+        const auto thresholded = generate(field, chart, Raw(0x1p-12_x, precision));
+        check_stationary(thresholded);
+        ARIADNE_TESTING_PROVE(!equal_point(candidate.point, thresholded.point));
+        ARIADNE_TESTING_PROVE(thresholded.point.model(0u).number_of_terms() <
+                              candidate.point.model(0u).number_of_terms());
+
+        // Test every output component of a coupled nonlinear polynomial.
+        const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
+        const auto v = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
+        const ValidatedVectorMultivariateFunction coupled(EffectiveVectorMultivariateFunction{sqr(u), u + v});
+        const SeriesFlowChart coupled_chart{ExactBoxType{{0.125_x, 0.25_x}, {0.25_x, 0.375_x}},
+                                            ExactIntervalType(0u, h), ExactBoxType(0u), std::nullopt};
+        const auto nonlinear = generate(coupled, coupled_chart, zero);
+        check_stationary(nonlinear);
+        auto changed_second = nonlinear.point;
+        const MultiIndex second_constant(changed_second.argument_size());
+        changed_second.model(1u).expansion().set(second_constant, Raw(0.5_x, precision));
+        ARIADNE_TESTING_PROVE(!equal_point(nonlinear.point, changed_second));
     }
 
     void test_graded_picard_stabilisation() {
@@ -7254,6 +7291,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             check_graded_picard_stabilisation<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>(precision);
     }
 
+    //! \brief Native graded Picard proves its own invariant tube and refinement.
     void test_mp_graded_picard_induction() {
         using namespace Ariadne::IntegrationDetail;
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
