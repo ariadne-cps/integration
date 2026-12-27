@@ -176,6 +176,7 @@ struct TypedTaylorPicardLeafEvidence {
 
 using MPTaylorPicardStepCandidate = TypedTaylorPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelMP>;
 using MPGradedPicardStepCandidate = TypedGradedPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelMP>;
+using DPGradedPicardStepCandidate = TypedGradedPicardStepCandidate<ValidatedVectorMultivariateTaylorFunctionModelDP>;
 
 //! \brief Generate MP proposals by the same recurrence used by the DP producer.
 //! \details These are retained proposal data, not certified flow maps.
@@ -183,6 +184,12 @@ MPTaylorPicardStepCandidate prepare_mp_taylor_picard_candidate(
     const TaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
     const std::optional<FloatMP>& limit = std::nullopt);
+
+//! \brief Expose the actual DP graded recurrence at the same internal proposal boundary as MP.
+DPGradedPicardStepCandidate prepare_dp_graded_picard_candidate(
+    const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    bool diagnostics = false);
 
 MPGradedPicardStepCandidate prepare_mp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,

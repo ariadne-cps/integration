@@ -533,6 +533,16 @@ std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
 
 } // namespace
 
+IntegrationDetail::DPGradedPicardStepCandidate IntegrationDetail::prepare_dp_graded_picard_candidate(
+    const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
+    bool diagnostics) {
+    if (!valid_picard_chart(field, chart) || solver.order() == 0u)
+        throw std::invalid_argument("Invalid DP graded Picard proposal chart or order");
+    return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelDP>(
+        solver, field, mapping, chart, diagnostics);
+}
+
 IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
@@ -587,9 +597,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<GradedPicardStepCandidate> {
-        if (!valid_picard_chart(field, chart))
-            throw std::invalid_argument("Invalid graded Picard field dimension");
-        return prepare_graded_picard_candidate(*this, field, mapping, chart, this->_diagnostics);
+        return prepare_dp_graded_picard_candidate(*this, field, mapping, chart, this->_diagnostics);
     };
     return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf, 1u, false, true);
