@@ -7671,7 +7671,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             solver->set_function_factory(factory);
             if (symbolic) solver->set_remainder_policy(SymbolicRemainderPolicy(16u));
             else solver->set_remainder_policy(IntervalRemainderPolicy{});
-            NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
+            IntegrationDetail::NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
             auto first = advance(*solver, request);
             check_result(first, symbolic);
             const auto* original_endpoint = first.evolve_model().raw_pointer();
@@ -7700,7 +7700,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY,
                     ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION}) {
                 const std::unique_ptr<IntegratorBase> trial(solver->clone());
-                NumericalProducerTestAccess::enable(*trial, 1u, partition_policy);
+                IntegrationDetail::NumericalProducerTestAccess::enable(*trial, 1u, partition_policy);
                 const auto continued = advance(*trial, next);
                 check_result(continued, symbolic);
                 ARIADNE_TESTING_EXPECT_EQUAL(continued.initial_time(), first.final_time());
