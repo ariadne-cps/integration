@@ -333,6 +333,7 @@ template<class Model>
 Model graded_picard_point_update(
     const ValidatedVectorMultivariateFunction& field, Model point,
     Model identity, Model suffix) {
+    AffineProfileTimer auxiliary_timer(AffineProfileStage::PicardAuxiliary);
     using Raw = IntegrationDetail::PicardRaw<Model>;
     const Sweeper<Raw> unswept = TrivialSweeper<Raw>(point.precision());
     point.set_properties(unswept);

@@ -39,6 +39,7 @@
 #include <typeinfo>
 #include <vector>
 
+#include "../src/affine_step_profile.hpp"
 #include "../src/numerical_producer.hpp"
 #include "native_precision_csv.hpp"
 #include "ariadne-integration.hpp"
@@ -325,7 +326,7 @@ void attempt(Trial& trial, const Work& work) {
 //! \brief Measure complete trajectories, alternating the order of paths each round.
 template<class Oracle>
 void compare(const char* method, const IntegratorBase& prototype, const char* workload,
-    const std::string& policy, bool extended, const std::string& selected_path,
+    const std::string& policy, bool extended, const std::string& selected_path, bool profile_enabled,
     const ValidatedVectorMultivariateFunction& field,
     const ValidatedIntegrationRequest& first, const ExactBoxType& chart, const StepSizeType& h,
     unsigned steps, const Oracle& oracle) {
@@ -407,6 +408,31 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
             });
         }
     }
+    // Profile separately from the uninstrumented timing samples.
+    if (profile_enabled) {
+        for (auto& trial : trials) {
+            attempt(trial, [&] {
+                progress(trial, "profile");
+                IntegrationDetail::AffineStepProfile phase_profile;
+                const auto expected_error = trial.endpoint_error;
+                trial.result = [&]() {
+                    const IntegrationDetail::ScopedAffineStepProfile scope(&phase_profile);
+                    return run(trial);
+                }();
+                check(trial);
+                if (trial.endpoint_error != expected_error)
+                    throw std::runtime_error("Profile changed the endpoint model error");
+                for (std::size_t k = 0u; k != phase_profile.stage_count; ++k) {
+                    const auto& measurement = phase_profile.measurements[k];
+                    if (measurement.calls == 0u) continue;
+                    std::cerr << "# profile-stage="
+                              << IntegrationDetail::affine_profile_stage_name(static_cast<IntegrationDetail::AffineProfileStage>(k))
+                              << " calls=" << measurement.calls << " inclusive_us=" << measurement.seconds*1e6 << std::endl;
+                }
+            });
+            if (!trial.diagnostic.empty()) std::cerr << "# profile failed: " << trial.diagnostic << std::endl;
+        }
+    }
     for (auto& trial : trials) {
         const bool complete = trial.diagnostic.empty() && trial.timings.size() == samples;
         std::cout << method << ',' << workload << ',' << policy << ',' << trial.path << ',' << trial.bits
@@ -425,7 +451,7 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
 
 //! \brief Autonomous nonlinear flow with an exact scalar solution.
 void scalar(const char* method, const IntegratorBase& prototype, const std::string& policy, bool extended,
-    const std::string& selected_path) {
+    const std::string& selected_path, bool profile_enabled) {
     const ExactBoxType chart{{0.0625_x, 0.125_x}};
     const StepSizeType h(0.03125_x);
     const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
@@ -435,12 +461,12 @@ void scalar(const char* method, const IntegratorBase& prototype, const std::stri
         using B = std::decay_t<decltype(elapsed)>;
         return Vector<B>{point[0u]/(B(1u, elapsed.precision())-point[0u]*elapsed)};
     };
-    compare(method, prototype, "scalar", policy, extended, selected_path, field, first, chart, h, 8u, oracle);
+    compare(method, prototype, "scalar", policy, extended, selected_path, profile_enabled, field, first, chart, h, 8u, oracle);
 }
 
 //! \brief Coupled polynomial flow with a fixed, carried parameter.
 void coupled(const char* method, const IntegratorBase& prototype, const std::string& policy, bool extended,
-    const std::string& selected_path) {
+    const std::string& selected_path, bool profile_enabled) {
     const ExactBoxType initial{{0.0625_x, 0.125_x}, {0.0625_x, 0.125_x}};
     const ExactBoxType parameters{{0.125_x, 0.25_x}};
     const auto chart = product(initial, parameters);
@@ -455,7 +481,7 @@ void coupled(const char* method, const IntegratorBase& prototype, const std::str
         const auto e = exp(point[2u]*elapsed);
         return Vector<B>{point[0u]*e, sqr(e)*(point[1u]+sqr(point[0u])*elapsed)};
     };
-    compare(method, prototype, "coupled", policy, extended, selected_path, field, first, chart, h, 4u, oracle);
+    compare(method, prototype, "coupled", policy, extended, selected_path, profile_enabled, field, first, chart, h, 4u, oracle);
 }
 
 } // namespace
@@ -466,14 +492,15 @@ int main(int argc, char** argv) {
     const std::string workload = argc > 3 ? argv[3] : "all";
     const std::string selected_method = argc > 4 ? argv[4] : "all";
     const std::string selected_path = argc > 5 ? argv[5] : "all";
-    if (argc > 6 || (policy != "interval" && policy != "interval-capped" &&
+    const bool profile_enabled = argc > 6 && std::string(argv[6]) == "profile";
+    if (argc > 7 || (argc > 6 && !profile_enabled) || (policy != "interval" && policy != "interval-capped" &&
         policy != "symbolic" && policy != "translate" && policy != "symbolic-translate") ||
         (precision != "primary" && precision != "extended") ||
         (workload != "all" && workload != "scalar" && workload != "coupled") ||
         (selected_path != "all" && selected_path != "legacy_dp" && selected_path != "common_dp" &&
             selected_path != "common_mp") || (selected_path == "legacy_dp" && policy != "interval" && policy != "interval-capped")) {
         std::cerr << "Usage: benchmark_p8_integrators [interval|interval-capped|symbolic|translate|symbolic-translate] "
-                     "[primary|extended] [all|scalar|coupled] [all|method] [all|legacy_dp|common_dp|common_mp]\n";
+                     "[primary|extended] [all|scalar|coupled] [all|method] [all|legacy_dp|common_dp|common_mp] [profile]\n";
         return 2;
     }
     std::cout << std::setprecision(17)
@@ -483,8 +510,8 @@ int main(int argc, char** argv) {
     for_each_method([&](const char* method, const IntegratorBase& prototype) {
         if (selected_method != "all" && selected_method != method) return;
         matched = true;
-        if (workload != "coupled") scalar(method, prototype, policy, precision == "extended", selected_path);
-        if (workload != "scalar") coupled(method, prototype, policy, precision == "extended", selected_path);
+        if (workload != "coupled") scalar(method, prototype, policy, precision == "extended", selected_path, profile_enabled);
+        if (workload != "scalar") coupled(method, prototype, policy, precision == "extended", selected_path, profile_enabled);
     });
     if (!matched) {
         std::cerr << "Unknown method: " << selected_method << '\n';

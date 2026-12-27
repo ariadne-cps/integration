@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "affine_step_profile.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/integrator_base.hpp"
@@ -419,6 +420,7 @@ TypedNativeParameterStepMaps<Raw> retain_native_fresh_evidence(
 //! \pre The explicit argument map lies in the native point's domain.
 template<class Model>
 Model compose_native_parameter_branch(const TypedNativeParameterAdditiveBranch<Model>& branch) {
+    AffineProfileTimer composition_timer(AffineProfileStage::CompositionKernel);
     if (branch.point.precision() != branch.arguments.precision())
         throw std::invalid_argument("Incompatible native composition operand precision");
     return compose(branch.point, branch.arguments);

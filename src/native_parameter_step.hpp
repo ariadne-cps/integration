@@ -38,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "affine_step_profile.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/bounder.hpp"
@@ -335,6 +336,7 @@ template<class Raw = FloatDP, class Candidate, class Evidence, class Assemble>
 TypedCompletedNativeParameterStep<Raw> assemble_certified_native_step(
     const CertifiedNativeParameterStep<Candidate, Evidence>& certified,
     Assemble&& assemble) {
+    AffineProfileTimer assembly_timer(AffineProfileStage::ProducerAssembly);
     const auto leaves = certified.partition.subdomains();
     if (leaves.empty() || leaves.size() != certified.certificates.size() ||
         certified.candidate.time_step() != certified.duration ||
@@ -431,6 +433,7 @@ TypedCompletedNativeParameterStep<Raw> certify_and_assemble_native_step(
         if constexpr (!std::is_same_v<std::decay_t<Complete>, std::nullptr_t>) {
             // Capture the pre-completion dimension, not the precision of
             // an arbitrary result subsequently supplied by the callback.
+            AffineProfileTimer completion_timer(AffineProfileStage::ProducerCompletion);
             const auto dimension = tentative.step.evolve().dimension();
             if (!std::invoke(complete, tentative)) return false;
             if constexpr (std::is_same_v<Raw, FloatMP>) {
@@ -470,6 +473,7 @@ ValidatedIntegrationStep IntegratorBase::_certify_native_function(
     // requested duration, chart, proof operation and covering assembly.
     const auto prepare_fixed = [&](const StepSizeType& duration, SizeType proposal_index,
                                    const std::optional<IntegrationDetail::TypedNativeProposalFeedback<Raw>>& previous) {
+        IntegrationDetail::AffineProfileTimer generation_timer(IntegrationDetail::AffineProfileStage::ProducerGeneration);
         auto fixed = request;
         fixed._time_step = duration;
         fixed._maximum_step = false;

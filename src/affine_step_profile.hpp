@@ -30,6 +30,18 @@ enum class AffineProfileStage : std::size_t {
     Composition,
     Transition,
     ProposalPreparation,
+    Step,
+    ProducerGeneration,
+    ProducerCertification,
+    ProducerAssembly,
+    ProducerCompletion,
+    ProducerLocalGeneration,
+    ProducerLocalCertification,
+    CompositionKernel,
+    PicardAuxiliary,
+    PicardPointRange,
+    PicardJacobian,
+    PicardDefectRange,
     Count
 };
 
@@ -188,6 +200,30 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
             return "transition";
         case AffineProfileStage::ProposalPreparation:
             return "proposal-preparation";
+        case AffineProfileStage::Step:
+            return "step";
+        case AffineProfileStage::ProducerGeneration:
+            return "producer-generation";
+        case AffineProfileStage::ProducerCertification:
+            return "producer-certification";
+        case AffineProfileStage::ProducerAssembly:
+            return "producer-assembly";
+        case AffineProfileStage::ProducerCompletion:
+            return "producer-completion";
+        case AffineProfileStage::ProducerLocalGeneration:
+            return "producer-local-generation";
+        case AffineProfileStage::ProducerLocalCertification:
+            return "producer-local-certification";
+        case AffineProfileStage::CompositionKernel:
+            return "composition-kernel";
+        case AffineProfileStage::PicardAuxiliary:
+            return "picard-auxiliary-integral";
+        case AffineProfileStage::PicardPointRange:
+            return "picard-point-range";
+        case AffineProfileStage::PicardJacobian:
+            return "picard-jacobian";
+        case AffineProfileStage::PicardDefectRange:
+            return "picard-defect-range";
         case AffineProfileStage::Count:
             break;
         default:

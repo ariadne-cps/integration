@@ -535,6 +535,7 @@ ValidatedIntegrationStep SingleFlowIntegratorBase::_unconditioned_step(const Val
         forward_domain[n] = IntervalDomainType(time_domain);
         const auto arguments = IntegrationDetail::carried_flow_arguments(
             previous, forward_domain, request.constant_parameter_domain(), n);
+        IntegrationDetail::AffineProfileTimer kernel_timer(IntegrationDetail::AffineProfileStage::CompositionKernel);
         return FlowStepModelType(compose(local, arguments));
     }();
     composition.switch_to(IntegrationDetail::AffineProfileStage::FlowAssembly);

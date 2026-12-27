@@ -33,6 +33,7 @@
 #include <utility>
 #include <vector>
 
+#include "affine_step_profile.hpp"
 #include "algebra/matrix_semigroup.hpp"
 #include "exponential_polynomial.hpp"
 #include "native_parameter_step.hpp"
@@ -1158,8 +1159,11 @@ ValidatedIntegrationStep ExponentialSeriesIntegrator::_unconditioned_step(const 
     const StepSizeType retry_limit(_minimum_step.value());
     for (unsigned retry = 0u;; ++retry) {
         try {
-            auto result = _step(*field, current, duration, request.initial_time(),
-                                request.constant_parameter_domain(), request.has_explicit_time());
+            auto result = [&]() {
+                IntegrationDetail::AffineProfileTimer local_timer(IntegrationDetail::AffineProfileStage::LocalAttempt);
+                return _step(*field, current, duration, request.initial_time(),
+                             request.constant_parameter_domain(), request.has_explicit_time());
+            }();
             if (request.has_state_bound_constraint()) {
                 if (not definitely(subset(cast_exact_box(result.reach()), cast_exact_box(request.bounding_box())))) {
                     throw FlowTimeStepException("Exponential flow exceeds the supplied state bound");

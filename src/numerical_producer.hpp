@@ -382,6 +382,7 @@ ValidatedIntegrationStep IntegratorBase::_accept_prepared_producer(
     const std::type_identity_t<IntegrationDetail::TypedNativeParameterRestartPolicy<Raw>>* restart_policy) const {
     using namespace IntegrationDetail;
     const auto certify = [&](const NumericalCandidateHandle& candidate, const ExactBoxType& domain) {
+        AffineProfileTimer certification_timer(AffineProfileStage::ProducerCertification);
         return producer->certify(*candidate.value, domain);
     };
     const auto assemble = [&](const NumericalCandidateHandle& candidate, const TypedNumericalCovering<Raw>& covering) {

@@ -416,6 +416,7 @@ ValidatedIntegrationStep IntegratorBase::_dispatch_step(
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const FloatMP* native_limit,
     IntegrationDetail::TypedNativeCoordinatedAccuracyCandidate<FloatMP>* native_coordinated) const {
+    IntegrationDetail::AffineProfileTimer step_timer(IntegrationDetail::AffineProfileStage::Step);
     if (native_coordinated != nullptr && native_limit == nullptr)
         throw std::invalid_argument("Native MP controller requires a native numerical tolerance");
     const auto* native_symbolic_policy = std::get_if<SymbolicRemainderPolicy>(&_remainder_policy);

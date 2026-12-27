@@ -189,7 +189,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             request.certified_mp_physical_bound(initial),
             layout.elapsed_time_last ? std::optional<StepSizeType>(request.initial_time()) : std::nullopt};
         try {
-            auto native = prepare_native(*field, mapping, reference_chart, proposal_index, previous);
+            auto native = [&]() {
+                AffineProfileTimer local_timer(AffineProfileStage::ProducerLocalGeneration);
+                return prepare_native(*field, mapping, reference_chart, proposal_index, previous);
+            }();
             if (!native) return std::nullopt;
             const SizeType time_index = initial.dimension() +
                 (layout.elapsed_time_last ? native_parameters.dimension() : 0u);
@@ -242,6 +245,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
     const auto certify = [evaluate_native, layout](const SeriesCandidate& candidate, const ExactBoxType& domain)
         -> std::optional<Proof> {
         auto proof = [&]() {
+            AffineProfileTimer local_timer(AffineProfileStage::ProducerLocalCertification);
             if constexpr (std::is_same_v<Raw, FloatDP>) {
                 const auto observed = candidate.conditioning
                     ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,

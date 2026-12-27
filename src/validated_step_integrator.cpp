@@ -20,6 +20,7 @@
 #include <sstream>
 
 #include "coordinated_accuracy_controller.hpp"
+#include "affine_step_profile.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "function/symbolic_function.hpp"
 #include "function/taylor_function.hpp"
@@ -121,6 +122,7 @@ ValidatedVectorMultivariateFunctionPatch compose_interval_branch(
     const ValidatedVectorMultivariateFunctionPatch& arguments, bool reach,
     IntegrationDetail::CoordinatedAccuracyCandidate* coordinated,
     const PreconditionedState* frame) {
+    IntegrationDetail::AffineProfileTimer kernel_timer(IntegrationDetail::AffineProfileStage::CompositionKernel);
     if (coordinated != nullptr) {
         const auto& targets = coordinated->configuration.targets;
         const auto& target = reach ? targets.reach : targets.endpoint;

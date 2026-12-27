@@ -30,6 +30,7 @@
 
 #include <type_traits>
 #include <vector>
+#include "affine_step_profile.hpp"
 #include "algebra/differential.hpp"
 #include "integration/taylor_picard_integrator.hpp"
 #include "integration/graded_taylor_picard_integrator.hpp"
@@ -298,7 +299,10 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     };
     for (SizeType i = 0u; i != n; ++i)
         if (!valid_interval(solution_box[i])) return std::nullopt;
-    const RangeBox point_range(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    const RangeBox point_range = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
+        return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    }();
     ARIADNE_PRECONDITION(point_range.dimension() == n);
     // Assemble the Jacobian arguments at the selected precision. The generic
     // box hull currently allocates its result at the default precision before
@@ -337,8 +341,14 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
         }
     }
     const auto values = suffix.size() == 0u ? jacobian_state : join(jacobian_state, suffix);
-    const auto jacobian = field.differential(values, 1u);
-    const auto defects = update.defect.range(tube, BoundingMethod::Bernstein, 0u);
+    const auto jacobian = [&]() {
+        AffineProfileTimer jacobian_timer(AffineProfileStage::PicardJacobian);
+        return field.differential(values, 1u);
+    }();
+    const auto defects = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
+        return update.defect.range(tube, BoundingMethod::Bernstein, 0u);
+    }();
     std::vector<Raw> next(n, Raw(0u, precision));
     for (SizeType i = 0u; i != n; ++i) {
         Raw composition_error(0u, precision);
