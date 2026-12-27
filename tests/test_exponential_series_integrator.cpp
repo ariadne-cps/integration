@@ -1274,6 +1274,114 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
         ARIADNE_TESTING_PROVE(actual.upper_raw() >= expected.lower_raw());
     }
 
+    //! \brief Retain independent local-reference and carried-composition policies.
+    //! \details Reproduce the P8 scalar workload. The uncapped legacy
+    //! reference is deliberately retained; start the capped trajectories
+    //! from an explicit native identity instead of changing the solver.
+    template<class Raw>
+    void check_independent_carried_sweeping(typename Raw::PrecisionType precision, bool common) {
+        using namespace Ariadne::IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        using B = Bounds<Raw>;
+        const ExactBoxType chart{{0.0625_x, 0.125_x}};
+        const StepSizeType h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const Raw limit(0.0078125_x, precision);
+        const DegreeType cap = 8u;
+        const Sweeper<Raw> carried = GradedPolicySweeper<Raw>(
+            precision, cap, GradedSweepMode::Threshold, Raw(0x1p-40_x, precision));
+        const M identity = M::identity(chart, carried);
+        const ValidatedVectorMultivariateFunctionPatch mapping(identity);
+        ExponentialSeriesIntegrator solver(StepMaximumError(0.0078125), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(carried));
+        solver.set_function_factory(factory);
+        if (common)
+            NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+        const auto advance = [&](const ValidatedIntegrationRequest& request) {
+            if constexpr (std::is_same_v<Raw, FloatMP>)
+                return solver.step_native(request, limit);
+            else
+                return solver.step(request);
+        };
+        const auto check_shape = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
+            const auto* model = dynamic_cast<const M*>(patch.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(model != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(model->precision(), precision);
+            const auto policy = model->model(0u).sweeper();
+            ARIADNE_TESTING_REQUIRE(policy.hard_degree_cap().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(*policy.hard_degree_cap(), cap);
+            ARIADNE_TESTING_PROVE(model->model(0u).degree() <= cap);
+            ARIADNE_TESTING_PROVE(model->error().raw() < limit);
+        };
+        const auto check_section = [&](const ValidatedVectorMultivariateFunctionPatch& patch,
+                                       const StepSizeType& time) {
+            check_shape(patch);
+            const auto* model = dynamic_cast<const M*>(patch.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(model != nullptr);
+            ARIADNE_TESTING_PROVE(model->domain() == chart);
+            for (const auto& initial : {B(0.0625_x, precision), B(0.09375_x, precision), B(0.125_x, precision)}) {
+                const B exact = initial / (B(1u, precision) - initial * B(time, precision));
+                ARIADNE_TESTING_PROVE(refines(exact, (*model)(Vector<B>(1u, initial))[0u]));
+            }
+        };
+        const auto check_step = [&](const ValidatedIntegrationStep& result) {
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition().has_value(), common);
+            check_section(result.evolve_model(), result.final_time());
+            for (const auto& patch : result.reach_models()) check_shape(patch);
+            const auto middle = result.initial_time() + hlf(h);
+            const auto sections = result.reach_sections(middle);
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            for (const auto& section : sections) check_section(section, middle);
+        };
+        auto result = advance(ValidatedIntegrationRequest(field, mapping, suggest(h)));
+        check_step(result);
+        for (unsigned i = 1u; i != 8u; ++i) {
+            const auto previous = result.evolve_model();
+            const auto* before = dynamic_cast<const M*>(previous.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(before != nullptr);
+            const auto degree = before->model(0u).degree();
+            const auto terms = before->model(0u).number_of_terms();
+            const auto error = before->error().raw();
+            auto next = advance(ValidatedIntegrationRequest(field, result, suggest(h)));
+            ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), result.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(before->model(0u).degree(), degree);
+            ARIADNE_TESTING_EXPECT_EQUAL(before->model(0u).number_of_terms(), terms);
+            ARIADNE_TESTING_EXPECT_EQUAL(before->error().raw(), error);
+            check_step(next);
+            result = std::move(next);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(result.final_time(), StepSizeType(0.25_x));
+        ARIADNE_TESTING_EXPECT_EQUAL(identity.model(0u).degree(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(identity.error().raw(), Raw(0u, precision));
+    }
+
+    //! \brief Check the real uncapped reference and the shared bounded substitution.
+    void test_independent_carried_sweeping() {
+        const ExactBoxType chart{{0.0625_x, 0.125_x}};
+        const StepSizeType h(0.03125_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{sqr(x)});
+        const ExponentialSeriesIntegrator solver(StepMaximumError(0.0078125), SpacialOrder(4u),
+            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
+            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
+        const auto first = solver.step(ValidatedIntegrationRequest(field, chart, suggest(h)));
+        const auto second = solver.step(ValidatedIntegrationRequest(field, first, suggest(h)));
+        const auto endpoint = second.evolve_model();
+        const auto* uncapped = dynamic_cast<const P*>(endpoint.raw_pointer());
+        ARIADNE_TESTING_REQUIRE(uncapped != nullptr);
+        ARIADNE_TESTING_PROVE(!uncapped->model(0u).sweeper().hard_degree_cap());
+        ARIADNE_TESTING_PROVE(uncapped->model(0u).degree() > 8u);
+        check_independent_carried_sweeping<FloatDP>(dp, false);
+        check_independent_carried_sweeping<FloatDP>(dp, true);
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)})
+            check_independent_carried_sweeping<FloatMP>(precision, true);
+    }
+
     //! \brief Graded residual jets improve a moderate nonlinear candidate.
     //! \details For x'=x^2, L=0 at the midpoint and the exact residual
     //! coefficients through degree two are x0^2, 2*h*x0^3, 6*h^2*x0^4.
@@ -2169,6 +2277,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_only);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_timed_continuation);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_adaptive_continuation);
+    ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_independent_carried_sweeping);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_residual);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_candidate_policy);
     ARIADNE_TESTING_ADD_TEST(TestExponentialSeriesIntegrator, test_graded_timed_parametric);
