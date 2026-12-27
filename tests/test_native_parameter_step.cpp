@@ -49,10 +49,13 @@
 #include "ariadne-integration.hpp"
 #include "ariadne-testing.hpp"
 #include "logging/test_runner.hpp"
+#include "common_equation_producers.hpp"
 
 using namespace Ariadne;
 
 namespace {
+
+using Ariadne::Testing::for_each_common_equation_producer;
 
 using NativeParameterTestDPBounds = FloatDPBounds;
 using NativeParameterTestDPModel = ValidatedVectorMultivariateTaylorFunctionModelDP;
@@ -4059,29 +4062,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         check_prepared_symbolic_composition_budget(solver, false);
         check_prepared_symbolic_composition_budget(solver, true);
         check_prepared_symbolic_composition_budget(solver, true, true);
-    }
-
-    //! \brief Identical solver prototypes for the cross-method composition matrices.
-    template<class Check>
-    void for_each_common_equation_producer(Check&& check) {
-        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const StepMaximumError tolerance(0.01);
-        TaylorSeriesIntegrator series(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        TaylorSeriesBounderIntegrator bounder(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        GradedTaylorSeriesIntegrator graded(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
-            MinimumSpacialOrder(2u), MinimumTemporalOrder(4u), MaximumSpacialOrder(2u), MaximumTemporalOrder(4u));
-        TaylorPicardIntegrator picard(tolerance, sweeper, DEFAULT_LIPSCHITZ_TOLERANCE,
-            MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
-        GradedTaylorPicardIntegrator graded_picard(tolerance, Order(4u));
-        graded_picard.set_maximum_error_refinement_iterations(1u);
-        PosteriorTaylorIntegrator posterior(StepMaximumError(1e-8), SpacialOrder(2u), TemporalOrder(2u));
-        ExponentialSeriesIntegrator exponential(StepMaximumError(1e-8), SpacialOrder(4u),
-            TemporalOrder(8u), 4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(1u), 0u,
-            ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::GRADED_ONLY);
-        for (const IntegratorBase* solver : std::vector<const IntegratorBase*>{
-                 &series, &bounder, &graded, &picard, &graded_picard, &posterior, &exponential}) {
-            check(*solver);
-        }
     }
 
     //! \brief Internal existence evidence cannot silently replace a caller's constraint.

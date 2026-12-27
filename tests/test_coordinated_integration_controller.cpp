@@ -8,6 +8,8 @@
  *  @brief Exercise the public continuation controller without private headers.
  */
 
+#include <memory>
+
 #include "function/taylor_multifunction.hpp"
 #include "integration/multifunction_integrator.hpp"
 #include "integration/selected_inclusion_integrator.hpp"
@@ -15,6 +17,7 @@
 
 #include "ariadne-integration.hpp"
 #include "ariadne-testing.hpp"
+#include "common_equation_producers.hpp"
 
 using namespace Ariadne;
 
@@ -217,7 +220,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     }
 
     //! \brief Recondition correlated native start maps and continue on the replacement chart.
-    void test_native_mp_correlated_reconditioning() {
+    void check_native_mp_correlated_reconditioning(const IntegratorBase& prototype) {
         using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
         using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -234,8 +237,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
                 precision, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, precision));
             const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
-            TaylorPicardIntegrator solver(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
-                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+            const std::unique_ptr<IntegratorBase> owned(prototype.clone());
+            auto& solver = *owned;
             solver.set_function_factory(factory);
             const auto coordinate = Scalar::coordinate(chart, 0u, sweeper);
             auto state = coordinate;
@@ -355,6 +358,17 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 }
             }
         }
+    }
+
+    //! \brief Exercise correlated reconditioning across all seven production equation methods.
+    void test_native_mp_correlated_reconditioning() {
+        TaylorPicardIntegrator picard(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        check_native_mp_correlated_reconditioning(picard);
+        Ariadne::Testing::for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr)
+                check_native_mp_correlated_reconditioning(prototype);
+        });
     }
 
     //! \brief Check native bounds even when reconditioning cannot allocate an error axis.
