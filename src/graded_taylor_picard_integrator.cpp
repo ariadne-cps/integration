@@ -416,29 +416,21 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
         errors = new_errors;
     }
     graded_picard_diagnostic(diagnostics, "final", iteration, phi);
+    auto native_trial_radii = trial_radii;
     return {h, field, mapping, chart, std::move(inclusion), std::move(trial_radii),
-            std::move(updates), std::move(point), std::move(native_update_radii)};
+            std::move(updates), std::move(point), std::move(native_update_radii), std::move(native_trial_radii)};
 }
 
-//! \brief Validate the native trial tube, then the native validation update.
-//! \details A comparison of errors around DIFFERENT polynomials is not a
-//! self-inclusion theorem. First establish T(P+[-r,r]) subset P+[-r,r]
-//! on the complete forward slab using the actual integral defect. For a
-//! locally Lipschitz field the invariant tube gives existence (Picard
-//! iteration converges by the usual factorial estimate). Then propagate
-//! the error to the actual validation point and require non-increasing
-//! component radii, as in the native validation phase. No external bounder
-//! and no independent local Picard recurrence.
+//! \brief Construct the trial-state rectangle and check the admissible bounds.
+//! \details Shared by both existence certificates; this is not a proof alone.
 template<class Model>
-std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_graded_picard_observation(
+std::optional<typename Model::RangeType> graded_picard_trial_box(
     const IntegrationDetail::TypedGradedPicardStepCandidate<Model>& candidate,
-    const ExactBoxType& observation, const ExactBoxType* observed_parameters,
-    const typename Model::RangeType* native_parameters = nullptr,
+    const ExactBoxType& observation, const ExactBoxType& tube,
     const typename Model::RangeType* native_states = nullptr) {
     using namespace IntegrationDetail;
     using Raw = PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
-    using Bounds = typename Model::ValidatedNumericType;
     using RangeInterval = typename RangeBox::IntervalType;
     const auto precision = candidate.point.precision();
     const auto& chart = candidate.reference_chart;
@@ -450,11 +442,7 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     }
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Graded Picard observation outside the reference chart");
-    const auto tube = product(observation, chart.time,
-        observed_parameters ? *observed_parameters : chart.parameters);
-    const Raw H = Bounds(candidate.duration, precision).upper_raw();
     const Raw zero(0u, precision);
-    if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
     if (candidate.inclusion.previous.precision() != precision)
         throw std::invalid_argument("Incompatible native graded Picard initial point precision");
     RangeBox solution_box(candidate.inclusion.previous.range(tube, BoundingMethod::Bernstein, 0u));
@@ -504,6 +492,98 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
         if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(checked)))
             return std::nullopt;
     }
+    return solution_box;
+}
+
+//! \brief Independent full-chart certificate of the actual native recurrence.
+//! \details The validated first image is contained in the closed initial tube.
+//! A finite field value and state Jacobian on the enclosing rectangle establish
+//! boundedness and the uniform Lipschitz condition for the Picard existence
+//! argument. Every subsequent actual integral image then contains the solution;
+//! no additional self-inclusion test is required for those images.
+template<class Model>
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_graded_picard_direct(
+    const IntegrationDetail::TypedGradedPicardStepCandidate<Model>& candidate) {
+    using namespace IntegrationDetail;
+    using Raw = PicardRaw<Model>;
+    using Bounds = typename Model::ValidatedNumericType;
+    const auto precision = candidate.point.precision();
+    const auto& chart = candidate.reference_chart;
+    const Raw zero(0u, precision);
+    const Raw H = Bounds(candidate.duration, precision).upper_raw();
+    if (!(H > zero) || !is_finite(H) || candidate.updates.empty() ||
+        candidate.native_update_radii.size() != candidate.updates.size() ||
+        candidate.native_trial_radii.size() != candidate.trial_radii.size())
+        return std::nullopt;
+    // The independently adjustable defect trial must not be substituted for
+    // the actual input of the already computed validated integral image.
+    for (SizeType i = 0u; i != candidate.trial_radii.size(); ++i)
+        if (candidate.native_trial_radii[i].precision() != precision ||
+            candidate.trial_radii[i].precision() != precision ||
+            !(candidate.native_trial_radii[i] == candidate.trial_radii[i]))
+            return std::nullopt;
+    const auto tube = product(chart.initial, chart.time, chart.parameters);
+    if (!definitely(subset(tube, candidate.point.domain())) ||
+        !definitely(candidate.point.domain() == candidate.inclusion.previous.domain()))
+        return std::nullopt;
+    // The first retained previous point is the initial recurrence centre.
+    // The next retained previous point (or final point) is its actual image.
+    const auto& image = candidate.updates.size() > 1u
+        ? candidate.updates[1u].previous : candidate.point;
+    if (!picard_tube_refines(candidate.updates.front().previous, candidate.native_trial_radii,
+            candidate.inclusion.previous, candidate.native_trial_radii) ||
+        !picard_tube_refines(candidate.inclusion.previous, candidate.native_trial_radii,
+            candidate.updates.front().previous, candidate.native_trial_radii) ||
+        !picard_tube_refines(image, candidate.native_update_radii.front(),
+            candidate.inclusion.previous, candidate.native_trial_radii))
+        return std::nullopt;
+    auto solution_box = graded_picard_trial_box(candidate, chart.initial, tube);
+    if (!solution_box) return std::nullopt;
+    const auto differential = picard_tube_differential<Model>(
+        candidate.field, tube, *solution_box, *solution_box, precision);
+    if (!differential) return std::nullopt;
+    for (SizeType i = 0u; i != candidate.point.result_size(); ++i) {
+        const auto magnitude = mag((*differential)[i].value()).raw();
+        if (magnitude.precision() != precision || !is_finite(magnitude)) return std::nullopt;
+        for (SizeType j = 0u; j != candidate.point.result_size(); ++j) {
+            const auto derivative = mag((*differential)[i].gradient()[j]).raw();
+            if (derivative.precision() != precision || !is_finite(derivative)) return std::nullopt;
+        }
+    }
+    const auto& final_radii = candidate.native_update_radii.back();
+    if (!picard_tube_refines(candidate.point, final_radii, candidate.point, final_radii))
+        return std::nullopt;
+    return TypedTaylorPicardLeafEvidence<Model>{std::move(*solution_box), final_radii};
+}
+
+//! \brief Validate the native trial tube, then the native validation update.
+//! \details A comparison of errors around DIFFERENT polynomials is not a
+//! self-inclusion theorem. First establish T(P+[-r,r]) subset P+[-r,r]
+//! on the complete forward slab using the actual integral defect. For a
+//! locally Lipschitz field the invariant tube gives existence (Picard
+//! iteration converges by the usual factorial estimate). Then propagate
+//! the error to the actual validation point and require non-increasing
+//! component radii, as in the native validation phase. No external bounder
+//! and no independent local Picard recurrence.
+template<class Model>
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_graded_picard_observation(
+    const IntegrationDetail::TypedGradedPicardStepCandidate<Model>& candidate,
+    const ExactBoxType& observation, const ExactBoxType* observed_parameters,
+    const typename Model::RangeType* native_parameters = nullptr,
+    const typename Model::RangeType* native_states = nullptr) {
+    using namespace IntegrationDetail;
+    using Raw = PicardRaw<Model>;
+    using Bounds = typename Model::ValidatedNumericType;
+    const auto precision = candidate.point.precision();
+    const auto& chart = candidate.reference_chart;
+    const auto tube = product(observation, chart.time,
+        observed_parameters ? *observed_parameters : chart.parameters);
+    const Raw H = Bounds(candidate.duration, precision).upper_raw();
+    const Raw zero(0u, precision);
+    if (!(H > zero) || !is_finite(H) || candidate.updates.empty()) return std::nullopt;
+    auto trial_box = graded_picard_trial_box(candidate, observation, tube, native_states);
+    if (!trial_box) return std::nullopt;
+    auto& solution_box = *trial_box;
     auto errors = picard_propagate(candidate.field, candidate.inclusion, tube,
         solution_box, H, candidate.trial_radii, native_parameters);
     if (!errors) return std::nullopt;
@@ -553,6 +633,16 @@ IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_gra
         throw std::invalid_argument("Invalid MP graded Picard proposal chart or order");
     return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
         solver, field, mapping, chart, false, limit);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelDP>>
+IntegrationDetail::evaluate_dp_graded_picard_direct(const DPGradedPicardStepCandidate& candidate) {
+    return evaluate_graded_picard_direct(candidate);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+IntegrationDetail::evaluate_mp_graded_picard_direct(const MPGradedPicardStepCandidate& candidate) {
+    return evaluate_graded_picard_direct(candidate);
 }
 
 std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>

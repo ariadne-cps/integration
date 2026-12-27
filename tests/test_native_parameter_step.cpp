@@ -7247,6 +7247,39 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // zero threshold: all retained coefficients are exactly representable.
         const auto candidate = generate(field, chart, zero);
         check_stationary(candidate);
+        // A constant field has an exact stationary integral image, so the
+        // full-chart existence certificate must succeed even at zero radius.
+        const ValidatedVectorMultivariateFunction constant_field(EffectiveVectorMultivariateFunction{x * 0u + 0.125_x});
+        const auto exact_candidate = generate(constant_field, chart, zero);
+        const auto direct = [](const auto& proposal) {
+            if constexpr (std::is_same_v<Raw, FloatDP>)
+                return evaluate_dp_graded_picard_direct(proposal);
+            else
+                return evaluate_mp_graded_picard_direct(proposal);
+        };
+        const auto proof = direct(exact_candidate);
+        ARIADNE_TESTING_REQUIRE(proof.has_value());
+        using B = typename Model::ValidatedNumericType;
+        auto certified = exact_candidate.point;
+        certified.model(0u).set_error(Error<Raw>(proof->radii[0u]));
+        for (const auto& endpoint : {initial[0u].lower_bound(), initial[0u].upper_bound()}) {
+            const B sample(Dyadic(endpoint), precision);
+            for (const B& elapsed : {B(0u, precision), B(Dyadic(h), precision)}) {
+                const auto expected = sample + B(0.125_x, precision) * elapsed;
+                ARIADNE_TESTING_PROVE(refines(expected, certified(Vector<B>{sample, elapsed})[0u]));
+                ARIADNE_TESTING_PROVE(refines(expected, cast_singleton(proof->solution_bound[0u])));
+            }
+        }
+        auto inadmissible = exact_candidate;
+        inadmissible.reference_chart.supplied_bound = UpperBoxType(initial);
+        ARIADNE_TESTING_PROVE(!direct(inadmissible).has_value());
+        auto mismatched_trial = exact_candidate;
+        mismatched_trial.trial_radii[0u] = Raw(0.125_x, precision);
+        ARIADNE_TESTING_PROVE(!direct(mismatched_trial).has_value());
+        auto insufficient_image = exact_candidate;
+        insufficient_image.native_update_radii[0u][0u] = Raw(0.125_x, precision);
+        ARIADNE_TESTING_PROVE(!direct(insufficient_image).has_value());
+
         ARIADNE_TESTING_REQUIRE(candidate.native_update_radii.size() == candidate.updates.size());
         for (const auto& radii : candidate.native_update_radii) {
             ARIADNE_TESTING_REQUIRE(radii.size() == 1u);

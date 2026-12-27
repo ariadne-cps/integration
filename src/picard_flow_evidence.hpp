@@ -29,6 +29,7 @@
 #define ARIADNE_PICARD_FLOW_EVIDENCE_HPP
 
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "affine_step_profile.hpp"
 #include "algebra/differential.hpp"
@@ -209,6 +210,9 @@ struct TypedGradedPicardStepCandidate {
     Model point;
     // Validated radii of the actual native recurrence, one vector per update.
     std::vector<std::vector<PicardRaw<Model>>> native_update_radii;
+    // Input radii of the actual first recurrence image, not a freely
+    // adjustable trial for the independent integral-defect certificate.
+    std::vector<PicardRaw<Model>> native_trial_radii;
 
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
@@ -269,6 +273,14 @@ evaluate_mp_taylor_picard_native_observation(
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
     const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters);
 
+//! \brief Qualify direct invariant-tube existence on the complete reference chart.
+//! \details An inconclusive result does not reject the candidate. The existing
+//! defect-based certificate remains available for restricted observations.
+std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelDP>>
+evaluate_dp_graded_picard_direct(const DPGradedPicardStepCandidate& candidate);
+std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+evaluate_mp_graded_picard_direct(const MPGradedPicardStepCandidate& candidate);
+
 //! \brief Certify the same graded invariant tube on a native observation.
 std::optional<TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
 evaluate_mp_graded_picard_native_observation(
@@ -315,49 +327,27 @@ inline bool valid_picard_chart(const ValidatedVectorMultivariateFunction& field,
         (field.argument_size() == n + np || field.argument_size() == n + 1u + np);
 }
 
-//! \brief One native Picard integral error propagation on a forward slab.
-//! \details The Jacobian covers both the input point and every admissible
-//! solution (or trial function) value. This bounds the integral difference,
-//! not a differential residual or a Gronwall correction.
+//! \brief Native field differential over a state hull and the exact slab suffix.
+//! \details Used by both integral-defect propagation and direct invariant-tube
+//! certification. The caller supplies the two state rectangles to be hulled.
 template<class Model>
-std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate(
-    const ValidatedVectorMultivariateFunction& field,
-    const IntegrationDetail::TypedPicardUpdateEvidence<Model>& update,
+auto picard_tube_differential(const ValidatedVectorMultivariateFunction& field,
     const ExactBoxType& tube, const typename Model::RangeType& solution_box,
-    const IntegrationDetail::PicardRaw<Model>& H,
-    const std::vector<IntegrationDetail::PicardRaw<Model>>& errors,
-    const typename Model::RangeType* native_parameters = nullptr) {
-    using Raw = IntegrationDetail::PicardRaw<Model>;
+    const typename Model::RangeType& point_range, typename Model::PrecisionType precision,
+    const typename Model::RangeType* native_parameters = nullptr)
+    -> std::optional<decltype(field.differential(
+        std::declval<const Vector<typename Model::ValidatedNumericType>&>(), 1u))> {
     using RangeBox = typename Model::RangeType;
     using Bounds = typename Model::ValidatedNumericType;
-    const auto precision = update.previous.precision();
-    const SizeType n = errors.size();
-    const Raw zero(0u, precision);
-    // Verify native operands before any hull, product or Jacobian
-    // evaluation can silently round a mismatched MP operand.
-    if (update.defect.precision() != precision || H.precision() != precision)
-        throw std::invalid_argument("Incompatible native Picard propagation precision");
-    if (solution_box.dimension() != n || update.previous.result_size() != n ||
-        update.defect.result_size() != n || field.result_size() != n ||
-        tube.dimension() <= n ||
+    const SizeType n = solution_box.dimension();
+    if (point_range.dimension() != n || field.result_size() != n || tube.dimension() <= n ||
         (field.argument_size() != tube.dimension() && field.argument_size() != tube.dimension() - 1u))
-        throw std::invalid_argument("Incompatible native Picard propagation dimensions");
-    if (!is_finite(H) || !(H > zero)) return std::nullopt;
-    for (const auto& error : errors) {
-        if (error.precision() != precision)
-            throw std::invalid_argument("Incompatible native Picard input radius precision");
-        if (!is_finite(error) || error < zero) return std::nullopt;
-    }
+        throw std::invalid_argument("Incompatible native Picard differential dimensions");
     const auto valid_interval = [&](const auto& interval) {
         return picard_observation_interval_valid(interval, precision);
     };
     for (SizeType i = 0u; i != n; ++i)
         if (!valid_interval(solution_box[i])) return std::nullopt;
-    const RangeBox point_range = [&]() {
-        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
-        return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
-    }();
-    ARIADNE_PRECONDITION(point_range.dimension() == n);
     // Assemble the Jacobian arguments at the selected precision. The generic
     // box hull currently allocates its result at the default precision before
     // assigning the intervals, which can invalidate its UniformArray metadata.
@@ -395,10 +385,55 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
         }
     }
     const auto values = suffix.size() == 0u ? jacobian_state : join(jacobian_state, suffix);
-    const auto jacobian = [&]() {
-        AffineProfileTimer jacobian_timer(AffineProfileStage::PicardJacobian);
-        return field.differential(values, 1u);
+    AffineProfileTimer jacobian_timer(AffineProfileStage::PicardJacobian);
+    return field.differential(values, 1u);
+}
+
+//! \brief One native Picard integral error propagation on a forward slab.
+//! \details The Jacobian covers both the input point and every admissible
+//! solution (or trial function) value. This bounds the integral difference,
+//! not a differential residual or a Gronwall correction.
+template<class Model>
+std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate(
+    const ValidatedVectorMultivariateFunction& field,
+    const IntegrationDetail::TypedPicardUpdateEvidence<Model>& update,
+    const ExactBoxType& tube, const typename Model::RangeType& solution_box,
+    const IntegrationDetail::PicardRaw<Model>& H,
+    const std::vector<IntegrationDetail::PicardRaw<Model>>& errors,
+    const typename Model::RangeType* native_parameters = nullptr) {
+    using Raw = IntegrationDetail::PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    const auto precision = update.previous.precision();
+    const SizeType n = errors.size();
+    const Raw zero(0u, precision);
+    // Verify native operands before any hull, product or Jacobian
+    // evaluation can silently round a mismatched MP operand.
+    if (update.defect.precision() != precision || H.precision() != precision)
+        throw std::invalid_argument("Incompatible native Picard propagation precision");
+    if (solution_box.dimension() != n || update.previous.result_size() != n ||
+        update.defect.result_size() != n || field.result_size() != n ||
+        tube.dimension() <= n ||
+        (field.argument_size() != tube.dimension() && field.argument_size() != tube.dimension() - 1u))
+        throw std::invalid_argument("Incompatible native Picard propagation dimensions");
+    if (!is_finite(H) || !(H > zero)) return std::nullopt;
+    for (const auto& error : errors) {
+        if (error.precision() != precision)
+            throw std::invalid_argument("Incompatible native Picard input radius precision");
+        if (!is_finite(error) || error < zero) return std::nullopt;
+    }
+    const auto valid_interval = [&](const auto& interval) {
+        return picard_observation_interval_valid(interval, precision);
+    };
+    for (SizeType i = 0u; i != n; ++i)
+        if (!valid_interval(solution_box[i])) return std::nullopt;
+    const RangeBox point_range = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
+        return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
     }();
+    ARIADNE_PRECONDITION(point_range.dimension() == n);
+    const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
+        precision, native_parameters);
+    if (!jacobian) return std::nullopt;
     const auto defects = [&]() {
         AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
         return update.defect.range(tube, BoundingMethod::Bernstein, 0u);
@@ -407,7 +442,7 @@ std::optional<std::vector<IntegrationDetail::PicardRaw<Model>>> picard_propagate
     for (SizeType i = 0u; i != n; ++i) {
         Raw composition_error(0u, precision);
         for (SizeType j = 0u; j != n; ++j) {
-            const auto derivative_bound = mag(jacobian[i].gradient()[j]).raw();
+            const auto derivative_bound = mag((*jacobian)[i].gradient()[j]).raw();
             if (derivative_bound.precision() != precision)
                 throw std::logic_error("Native Picard Jacobian changed precision");
             if (!is_finite(derivative_bound)) return std::nullopt;
