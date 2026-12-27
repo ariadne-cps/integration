@@ -1343,12 +1343,12 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
             const auto previous = result.evolve_model();
             const auto* before = dynamic_cast<const M*>(previous.raw_pointer());
             ARIADNE_TESTING_REQUIRE(before != nullptr);
-            const auto degree = before->model(0u).degree();
+            const auto previous_degree = before->model(0u).degree();
             const auto terms = before->model(0u).number_of_terms();
             const auto error = before->error().raw();
             auto next = advance(ValidatedIntegrationRequest(field, result, suggest(h)));
             ARIADNE_TESTING_EXPECT_EQUAL(next.initial_time(), result.final_time());
-            ARIADNE_TESTING_EXPECT_EQUAL(before->model(0u).degree(), degree);
+            ARIADNE_TESTING_EXPECT_EQUAL(before->model(0u).degree(), previous_degree);
             ARIADNE_TESTING_EXPECT_EQUAL(before->model(0u).number_of_terms(), terms);
             ARIADNE_TESTING_EXPECT_EQUAL(before->error().raw(), error);
             check_step(next);
