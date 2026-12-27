@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -91,7 +92,7 @@ void for_each_method(const Check& check) {
 //! \brief An independent solver and its measured trajectory samples.
 struct Trial {
     std::string path;
-    unsigned bits;
+    std::size_t bits;
     std::unique_ptr<IntegratorBase> solver;
     std::optional<FloatMP> limit;
     std::optional<ValidatedIntegrationStep> result;
@@ -99,7 +100,7 @@ struct Trial {
     std::string diagnostic;
     std::string endpoint_error;
 
-    Trial(const char* label, unsigned width, const IntegratorBase& prototype)
+    Trial(const char* label, std::size_t width, const IntegratorBase& prototype)
         : path(label), bits(width), solver(prototype.clone()) {}
 
     ValidatedIntegrationStep step(const ValidatedIntegrationRequest& request) const {
