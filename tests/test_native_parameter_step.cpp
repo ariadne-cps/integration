@@ -7964,7 +7964,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     //! \brief Exercise the common affine transaction through public MP dispatch.
     //! \brief Public native affine symbolic dispatch, both endpoint policies.
     //! \brief Prescribed native symbolic tubes remain hard constraints after composition.
-    void test_mp_public_symbolic_prescribed_tube() {
+    void check_mp_public_symbolic_prescribed_tube(const IntegratorBase& prototype) {
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using State = SymbolicRemainderPolicy::Function<FloatMP>;
         using B = FloatMPBounds;
@@ -7996,42 +7996,71 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             // the exact endpoint of the positive constant derivative.
             const Vector<B> excludes_future{B(-0.15625_x, 0.15625_x, precision),
                                             B(-1, 1, precision)};
-            TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
-                DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
-            GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
-            graded.set_maximum_error_refinement_iterations(2u);
             const FloatMP limit(0.0009765625_x, precision);
-            for (auto* solver : {static_cast<IntegratorBase*>(&ordinary), static_cast<IntegratorBase*>(&graded)}) {
-                solver->set_function_factory(factory);
-                solver->set_remainder_policy(policy);
-                for (const bool affine : {false, true}) {
-                    if (affine)
-                        solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.0009765625));
-                    else
-                        solver->clear_affine_preconditioning();
-                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step(bounded));
-                    ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
-                        solver->step_native(request.with_native_mp_bounding_box(excludes_initial), limit));
-                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
-                        solver->step_native(request.with_native_mp_bounding_box(excludes_future), limit));
-                    const auto first = solver->step_native(bounded, limit);
-                    const auto continuation = ValidatedIntegrationRequest(field, first, suggest(h));
-                    const auto second = solver->step_native(continuation.with_native_mp_bounding_box(wide), limit);
-                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
-                    for (const auto* result : {&first, &second}) {
-                        ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
-                        const auto* flow = result->native_symbolic_continuation<FloatMP>();
-                        ARIADNE_TESTING_REQUIRE(flow != nullptr);
-                        ARIADNE_TESTING_EXPECT_EQUAL(flow->precision(), precision);
-                        ARIADNE_TESTING_EXPECT_EQUAL(flow->evolve_model().domain(), chart);
-                        for (SizeType i = 0u; i != 2u; ++i) {
-                            ARIADNE_TESTING_PROVE(refines(cast_singleton(result->native_reach<FloatMP>()[i]), wide[i]));
-                            ARIADNE_TESTING_PROVE(refines(cast_singleton(result->native_evolve<FloatMP>()[i]), wide[i]));
+            const std::unique_ptr<IntegratorBase> solver(prototype.clone());
+            solver->set_function_factory(factory);
+            solver->set_remainder_policy(policy);
+            for (const bool affine : {false, true}) {
+                if (affine)
+                    solver->set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.0009765625));
+                else
+                    solver->clear_affine_preconditioning();
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument, solver->step(bounded));
+                ARIADNE_TESTING_EXPECT_THROWS(std::invalid_argument,
+                    solver->step_native(request.with_native_mp_bounding_box(excludes_initial), limit));
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                    solver->step_native(request.with_native_mp_bounding_box(excludes_future), limit));
+                const auto first = solver->step_native(bounded, limit);
+                const auto continuation = ValidatedIntegrationRequest(field, first, suggest(h));
+                // The exact maximum at the second endpoint is 7/32.
+                // This hard physical bound contains the entire first endpoint,
+                // but excludes that future value by a native dyadic increment.
+                const Dyadic delta(FloatMP(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision));
+                const Vector<B> excludes_second{B(Dyadic(-1), Dyadic(0.21875_x)-delta, precision),
+                                                B(-1, 1, precision)};
+                const auto* original = first.evolve_model().raw_pointer();
+                ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
+                    solver->step_native(continuation.with_native_mp_bounding_box(excludes_second), limit));
+                ARIADNE_TESTING_PROVE(first.evolve_model().raw_pointer() == original);
+                const auto second = solver->step_native(continuation.with_native_mp_bounding_box(wide), limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+                for (const auto* result : {&first, &second}) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(result->time_step(), h);
+                    const auto* flow = result->native_symbolic_continuation<FloatMP>();
+                    ARIADNE_TESTING_REQUIRE(flow != nullptr);
+                    ARIADNE_TESTING_EXPECT_EQUAL(flow->precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(flow->evolve_model().domain(), chart);
+                    for (SizeType i = 0u; i != 2u; ++i) {
+                        ARIADNE_TESTING_PROVE(refines(cast_singleton(result->native_reach<FloatMP>()[i]), wide[i]));
+                        ARIADNE_TESTING_PROVE(refines(cast_singleton(result->native_evolve<FloatMP>()[i]), wide[i]));
+                    }
+                    const B elapsed(result->final_time()-start, precision);
+                    for (const B& sample : {B(-0.125_x, precision), B(0.125_x, precision)}) {
+                        const auto value = result->evolve_model()(Vector<B>{sample, sample});
+                        for (const B& sign : {B(-1, precision), B(1u, precision)}) {
+                            const B physical = sample + sign * B(radius);
+                            ARIADNE_TESTING_PROVE(refines(physical + elapsed, value[0u]));
+                            ARIADNE_TESTING_PROVE(refines(physical, value[1u]));
                         }
                     }
                 }
             }
         }
+    }
+
+    //! \brief Check caller-imposed symbolic state tubes across all seven equation methods.
+    void test_mp_public_symbolic_prescribed_tube() {
+        TaylorPicardIntegrator ordinary(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
+            DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
+        GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
+        graded.set_maximum_error_refinement_iterations(2u);
+        check_mp_public_symbolic_prescribed_tube(ordinary);
+        check_mp_public_symbolic_prescribed_tube(graded);
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr &&
+                dynamic_cast<const GradedTaylorPicardIntegrator*>(&prototype) == nullptr)
+                check_mp_public_symbolic_prescribed_tube(prototype);
+        });
     }
 
     //! \brief Public native affine symbolic dispatch, both endpoint policies.
