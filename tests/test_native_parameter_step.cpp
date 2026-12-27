@@ -7615,6 +7615,128 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Every equation producer must recertify inherited partition geometry.
+    //! \details Seed two leaves using a supplemental geometric certificate on
+    //! an already validated result. This deliberately does not claim that all
+    //! numerical methods need a fresh split on the same equation or duration.
+    template<class Raw>
+    void check_common_partition_continuation(const IntegratorBase& prototype, const Raw& limit) {
+        using B = Bounds<Raw>;
+        using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        const auto precision = limit.precision();
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const auto halves = chart.split(0u);
+        const StepSizeType h(0.03125_x);
+        const Raw radius(0.0009765625_x, precision);
+        const Sweeper<Raw> sweeper = TrivialSweeper<Raw>(precision);
+        const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModel<Raw>>(sweeper));
+        auto initial = Model::identity(chart, sweeper);
+        initial.model(0u).set_error(Error<Raw>(radius));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const ValidatedIntegrationRequest request(field, ValidatedVectorMultivariateFunctionPatch(initial), suggest(h));
+        const auto advance = [&](const IntegratorBase& solver, const ValidatedIntegrationRequest& input) {
+            if constexpr (std::is_same_v<Raw, FloatDP>)
+                return solver.step(input);
+            else
+                return solver.step_native(input, limit);
+        };
+        const auto check_result = [&](const ValidatedIntegrationStep& result, bool symbolic) {
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), h);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.template native_evolve<Raw>()[0u].lower_bound().raw().precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.template native_reach<Raw>()[0u].upper_bound().raw().precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), symbolic);
+            const auto check_map = [&](const ValidatedVectorMultivariateFunctionPatch& map, const StepSizeType& elapsed) {
+                const auto* concrete = dynamic_cast<const Model*>(map.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(concrete != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(concrete->precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(concrete->domain(), chart);
+                for (const B& sample : {B(-0.125_x, precision), B(0u, precision), B(0.125_x, precision)}) {
+                    const auto enclosure = (*concrete)(Vector<B>{sample})[0u];
+                    const B expected = sample + B(elapsed, precision);
+                    ARIADNE_TESTING_PROVE(refines(expected - B(radius), enclosure));
+                    ARIADNE_TESTING_PROVE(refines(expected + B(radius), enclosure));
+                }
+            };
+            check_map(result.evolve_model(), result.final_time());
+            const auto middle = result.initial_time() + hlf(h);
+            const auto sections = result.reach_sections(middle);
+            ARIADNE_TESTING_REQUIRE(!sections.empty());
+            for (const auto& section : sections) check_map(section, middle);
+        };
+
+        for (bool symbolic : {false, true}) {
+            const std::unique_ptr<IntegratorBase> solver(prototype.clone());
+            solver->set_function_factory(factory);
+            if (symbolic) solver->set_remainder_policy(SymbolicRemainderPolicy(16u));
+            else solver->set_remainder_policy(IntervalRemainderPolicy{});
+            NumericalProducerTestAccess::enable(*solver, 1u, ParameterPartitionPolicy::STATIC);
+            auto first = advance(*solver, request);
+            check_result(first, symbolic);
+            const auto* original_endpoint = first.evolve_model().raw_pointer();
+            const auto& original_reaches = first.reach_models();
+            ARIADNE_TESTING_REQUIRE(!original_reaches.empty());
+            const auto* original_reach = original_reaches[0u].raw_pointer();
+            // The caller demands half-chart leaves. This is only a geometry
+            // seed; subsequent numerical acceptance must prove every leaf.
+            const auto certificate = [&](const ExactBoxType& leaf) {
+                return definitely(leaf == halves.first) || definitely(leaf == halves.second);
+            };
+            ARIADNE_TESTING_PROVE(!first.certify_parameter_partition(std::nullopt, 0u, certificate));
+            ARIADNE_TESTING_PROVE(first.certify_parameter_partition(std::nullopt, 1u, certificate,
+                ParameterPartitionPolicy::STATIC));
+            ARIADNE_TESTING_PROVE(first.evolve_model().raw_pointer() == original_endpoint);
+            ARIADNE_TESTING_PROVE(first.reach_models()[0u].raw_pointer() == original_reach);
+            ARIADNE_TESTING_REQUIRE(first.parameter_partition().has_value());
+            const auto original_leaves = first.parameter_partition()->subdomains();
+            ARIADNE_TESTING_REQUIRE(original_leaves.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(original_leaves[0u], halves.first);
+            ARIADNE_TESTING_EXPECT_EQUAL(original_leaves[1u], halves.second);
+            const ValidatedIntegrationRequest next(field, first, suggest(h));
+            ARIADNE_TESTING_REQUIRE(next.inherited_parameter_partition().has_value());
+
+            for (const auto partition_policy : {ParameterPartitionPolicy::STATIC,
+                    ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY,
+                    ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION}) {
+                const std::unique_ptr<IntegratorBase> trial(solver->clone());
+                NumericalProducerTestAccess::enable(*trial, 1u, partition_policy);
+                const auto continued = advance(*trial, next);
+                check_result(continued, symbolic);
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.initial_time(), first.final_time());
+                ARIADNE_TESTING_REQUIRE(continued.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->domain(), chart);
+                const auto leaves = continued.parameter_partition()->subdomains();
+                if (partition_policy == ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION) {
+                    ARIADNE_TESTING_REQUIRE(leaves.size() == 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->maximum_depth(), 0u);
+                } else {
+                    ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], halves.first);
+                    ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], halves.second);
+                    ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->maximum_depth(), 1u);
+                }
+                // Independent trial histories must not mutate the accepted seed.
+                ARIADNE_TESTING_EXPECT_EQUAL(first.parameter_partition()->maximum_depth(), 1u);
+                const auto retained = first.parameter_partition()->subdomains();
+                ARIADNE_TESTING_REQUIRE(retained.size() == 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained[0u], original_leaves[0u]);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained[1u], original_leaves[1u]);
+            }
+        }
+    }
+
+    //! \brief Qualify common partition retention and recombination in DP and MP.
+    void test_common_partition_continuation_matrix() {
+        for_each_common_equation_producer([&](const IntegratorBase& prototype) {
+            check_common_partition_continuation(prototype, FloatDP(0.125_x, dp));
+            for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                         MultiplePrecision(256_bits)})
+                check_common_partition_continuation(prototype, FloatMP(0.125_x, precision));
+        });
+    }
+
     //! \brief Splitting decisions preserve native MP column scores and singleton axes.
     void test_mp_partition_native_scores() {
         using MPModel = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -11152,6 +11274,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_transaction_precision);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_precision_before_generation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_partition_continuation_matrix);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
