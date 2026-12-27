@@ -9378,6 +9378,92 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Force fresh native MP partition refinement by the posterior contraction proof.
+    //! \details Preserve the analytic DP discriminator in test_native_posterior_kernel:
+    //! x'=x with x(0)=p(1-p). The root Bernstein observation is [0,1/2],
+    //! whereas each half gives [0,1/4]. No partition is seeded and no
+    //! proof is replaced. Only the permitted subdivision depth is changed.
+    void test_mp_posterior_fresh_partition() {
+        using namespace IntegrationDetail;
+        using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        using B = FloatMPBounds;
+        const ExactBoxType chart{{0.0_x, 1.0_x}};
+        const auto halves = chart.split(0u);
+        const StepSizeType requested(0.5_x), smaller(0.25_x), floor_duration(0.0625_x);
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+        for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
+                                     MultiplePrecision(256_bits)}) {
+            const FloatMP limit(0.25_x, precision), zero(0u, precision);
+            const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+            const auto coordinates = M::identity(chart, sweeper);
+            const auto p = coordinates.get(0u);
+            const M carried({p - sqr(p)});
+            const ValidatedVectorMultivariateFunctionPatch mapping(carried);
+            const ValidatedIntegrationRequest request(field, mapping, suggest(requested));
+            const auto fixed = NumericalProducerTestAccess::fixed_request(request);
+            ARIADNE_TESTING_PROVE(!request.inherited_parameter_partition().has_value());
+            ARIADNE_TESTING_PROVE(!fixed.step_size_is_maximum());
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(sweeper));
+            PosteriorTaylorIntegrator solver(StepMaximumError(0.25), SpacialOrder(1u),
+                TemporalOrder(1u), MinimumStepSize(0.0625_x));
+            solver.set_function_factory(factory);
+            NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step_native(fixed, limit));
+            const auto reduced = solver.step_native(request, limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(reduced.time_step(), smaller);
+            ARIADNE_TESTING_REQUIRE(reduced.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(reduced.parameter_partition()->maximum_depth(), 0u);
+
+            NumericalProducerTestAccess::enable(solver, 1u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            const auto split = solver.step_native(fixed, limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.time_step(), requested);
+            ARIADNE_TESTING_REQUIRE(split.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+            const auto leaves = split.parameter_partition()->subdomains();
+            ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], halves.first);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], halves.second);
+            const auto continued = solver.step_native(
+                ValidatedIntegrationRequest(field, split, suggest(floor_duration)), limit);
+            ARIADNE_TESTING_EXPECT_EQUAL(continued.initial_time(), split.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(continued.time_step(), floor_duration);
+            ARIADNE_TESTING_REQUIRE(continued.parameter_partition().has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->maximum_depth(), 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->subdomains()[0u], leaves[0u]);
+            ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->subdomains()[1u], leaves[1u]);
+
+            for (const auto* result : {&reduced, &split, &continued}) {
+                ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(result->native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                const auto* endpoint = dynamic_cast<const M*>(result->evolve_model().raw_pointer());
+                ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
+                ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
+                const auto middle = result->initial_time() + hlf(result->time_step());
+                const auto sections = result->reach_sections(middle);
+                ARIADNE_TESTING_REQUIRE(!sections.empty());
+                for (const B& sample : {B(0u, precision), B(0.25_x, precision), B(0.5_x, precision),
+                                        B(0.75_x, precision), B(1u, precision)}) {
+                    const B initial = sample * (B(1u, precision)-sample);
+                    ARIADNE_TESTING_PROVE(refines(initial * exp(B(result->final_time(), precision)),
+                        (*endpoint)(Vector<B>{sample})[0u]));
+                    for (const auto& section : sections) {
+                        const auto* native = dynamic_cast<const M*>(section.raw_pointer());
+                        ARIADNE_TESTING_REQUIRE(native != nullptr);
+                        ARIADNE_TESTING_EXPECT_EQUAL(native->precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(native->domain(), chart);
+                        ARIADNE_TESTING_PROVE(refines(initial * exp(B(middle, precision)),
+                            (*native)(Vector<B>{sample})[0u]));
+                    }
+                }
+            }
+            ARIADNE_TESTING_EXPECT_EQUAL(carried.model(0u).error().raw(), zero);
+        }
+    }
+
     void test_mp_graded_gronwall_producer() {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
@@ -11412,6 +11498,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_posterior_taylor_native);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_posterior_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_exponential_series_native);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_elapsed_last_exact_clock);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_series_public_continuation);
