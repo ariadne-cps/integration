@@ -2028,7 +2028,7 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
             ARIADNE_TESTING_EXPECT_EQUAL(reduced.initial_time(), start);
             ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
 
-            for (const auto* result : {&reduced, &split, &next}) {
+            const auto verify_result = [&](const ValidatedIntegrationStep* result) {
                 ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
                 ARIADNE_TESTING_EXPECT_EQUAL(result->native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
                 ARIADNE_TESTING_EXPECT_EQUAL(result->native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
@@ -2051,6 +2051,36 @@ class TestExponentialSeriesIntegrator : public Ariadne::Testing::ContextFixture 
                     ARIADNE_TESTING_REQUIRE(!sections.empty());
                     for (const auto& section : sections) check(section, time);
                 }
+            };
+            verify_result(&reduced);
+            verify_result(&split);
+            verify_result(&next);
+
+            // The original two leaves were necessary for the numerical
+            // certificate. Both retaining policies must preserve them.
+            const ValidatedIntegrationRequest inherited(field, split, suggest(short_step));
+            ARIADNE_TESTING_REQUIRE(inherited.inherited_parameter_partition().has_value());
+            const auto* original_endpoint = split.evolve_model().raw_pointer();
+            for (const auto policy : {ParameterPartitionPolicy::STATIC,
+                    ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY}) {
+                const std::unique_ptr<IntegratorBase> branch(solver.clone());
+                NumericalProducerTestAccess::enable(*branch, 1u, policy);
+                const auto retained = branch->step_native(inherited, limit);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.initial_time(), split.final_time());
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.time_step(), short_step);
+                ARIADNE_TESTING_REQUIRE(retained.parameter_partition().has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL(retained.parameter_partition()->maximum_depth(), 1u);
+                const auto current = retained.parameter_partition()->subdomains();
+                ARIADNE_TESTING_REQUIRE(current.size() == 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(current[0u], leaves[0u]);
+                ARIADNE_TESTING_EXPECT_EQUAL(current[1u], leaves[1u]);
+                verify_result(&retained);
+                ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+                const auto original = split.parameter_partition()->subdomains();
+                ARIADNE_TESTING_REQUIRE(original.size() == 2u);
+                ARIADNE_TESTING_EXPECT_EQUAL(original[0u], leaves[0u]);
+                ARIADNE_TESTING_EXPECT_EQUAL(original[1u], leaves[1u]);
+                ARIADNE_TESTING_PROVE(split.evolve_model().raw_pointer() == original_endpoint);
             }
             ARIADNE_TESTING_EXPECT_EQUAL(carried.model(0u).error().raw(), FloatMP(0u, precision));
         }
