@@ -9834,22 +9834,21 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_REQUIRE(leaves.size() == 2u);
                 ARIADNE_TESTING_EXPECT_EQUAL(leaves[0u], halves.first);
                 ARIADNE_TESTING_EXPECT_EQUAL(leaves[1u], halves.second);
-                for (const auto* result : {&reduced, &split}) {
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->initial_time(), start);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->parameter_partition()->domain(), chart);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->evolve_model().domain(), chart);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->template native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
-                    ARIADNE_TESTING_EXPECT_EQUAL(result->template native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
-                    const auto* endpoint = dynamic_cast<const M*>(result->evolve_model().raw_pointer());
+                const auto verify_result = [&](const ValidatedIntegrationStep& result) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition()->domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.native_evolve<FloatMP>()[0u].lower_bound().raw().precision(), precision);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.native_reach<FloatMP>()[0u].upper_bound().raw().precision(), precision);
+                    const auto* endpoint = dynamic_cast<const M*>(result.evolve_model().raw_pointer());
                     ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
                     ARIADNE_TESTING_EXPECT_EQUAL(endpoint->precision(), precision);
-                    const auto middle = result->initial_time() + hlf(result->time_step());
-                    const auto sections = result->reach_sections(middle);
+                    const auto middle = result.initial_time() + hlf(result.time_step());
+                    const auto sections = result.reach_sections(middle);
                     ARIADNE_TESTING_REQUIRE(!sections.empty());
                     for (const B& sample : {B(0u, precision), B(0.25_x, precision), B(0.5_x, precision),
                                             B(0.75_x, precision), B(1u, precision)}) {
                         const B initial = sample*(B(1u, precision)-sample)*(sample+sample-B(1u, precision));
-                        ARIADNE_TESTING_PROVE(refines(initial*exp(B(result->final_time()-start, precision)),
+                        ARIADNE_TESTING_PROVE(refines(initial*exp(B(result.final_time()-start, precision)),
                             (*endpoint)(Vector<B>{sample})[0u]));
                         for (const auto& section : sections) {
                             const auto* native = dynamic_cast<const M*>(section.raw_pointer());
@@ -9859,6 +9858,46 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                 (*native)(Vector<B>{sample})[0u]));
                         }
                     }
+                };
+                ARIADNE_TESTING_EXPECT_EQUAL(reduced.initial_time(), start);
+                ARIADNE_TESTING_EXPECT_EQUAL(split.initial_time(), start);
+                verify_result(reduced);
+                verify_result(split);
+
+                // Unlike the geometry-seeded continuation matrix, this
+                // tree was necessary for the actual preceding numerical proof.
+                // All branches start from exactly the same accepted step.
+                const StepSizeType short_step(0.0009765625_x);
+                const ValidatedIntegrationRequest next(field, split, suggest(short_step));
+                ARIADNE_TESTING_REQUIRE(next.inherited_parameter_partition().has_value());
+                const auto* original_endpoint = split.evolve_model().raw_pointer();
+                for (const auto policy : {ParameterPartitionPolicy::STATIC,
+                    ParameterPartitionPolicy::REACTIVE_REFINEMENT_ONLY,
+                    ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION}) {
+                    const std::unique_ptr<IntegratorBase> continuation(solver.clone());
+                    NumericalProducerTestAccess::enable(*continuation, 1u, policy);
+                    const auto continued = continuation->step_native(next, limit);
+                    ARIADNE_TESTING_EXPECT_EQUAL(continued.initial_time(), split.final_time());
+                    ARIADNE_TESTING_EXPECT_EQUAL(continued.time_step(), short_step);
+                    ARIADNE_TESTING_REQUIRE(continued.parameter_partition().has_value());
+                    const auto current_leaves = continued.parameter_partition()->subdomains();
+                    if (policy == ParameterPartitionPolicy::REACTIVE_ONE_LEVEL_RECOMBINATION) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->maximum_depth(), 0u);
+                        ARIADNE_TESTING_REQUIRE(current_leaves.size() == 1u);
+                        ARIADNE_TESTING_EXPECT_EQUAL(current_leaves[0u], chart);
+                    } else {
+                        ARIADNE_TESTING_EXPECT_EQUAL(continued.parameter_partition()->maximum_depth(), 1u);
+                        ARIADNE_TESTING_REQUIRE(current_leaves.size() == 2u);
+                        ARIADNE_TESTING_EXPECT_EQUAL(current_leaves[0u], leaves[0u]);
+                        ARIADNE_TESTING_EXPECT_EQUAL(current_leaves[1u], leaves[1u]);
+                    }
+                    verify_result(continued);
+                    ARIADNE_TESTING_EXPECT_EQUAL(split.parameter_partition()->maximum_depth(), 1u);
+                    const auto retained = split.parameter_partition()->subdomains();
+                    ARIADNE_TESTING_REQUIRE(retained.size() == 2u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(retained[0u], leaves[0u]);
+                    ARIADNE_TESTING_EXPECT_EQUAL(retained[1u], leaves[1u]);
+                    ARIADNE_TESTING_PROVE(split.evolve_model().raw_pointer() == original_endpoint);
                 }
                 ARIADNE_TESTING_EXPECT_EQUAL(carried.model(0u).error().raw(), zero);
             };
