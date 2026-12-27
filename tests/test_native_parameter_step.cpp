@@ -9711,11 +9711,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Solver families sharing the odd-cubic fresh partition fixture.
+    enum class OddCubicPartitionFamily { Series, Picard, SelfBounding };
+
     //! \brief Distinguish genuine MP leaf accuracy from global candidate availability.
     //! \details Use the odd cubic carried chart of the existing DP regressions.
     //! Measure actual root and half-chart certificates at native precision,
     //! then fix a tolerance strictly between them. No synthetic leaf predicate.
-    void check_mp_odd_cubic_fresh_partition(bool picard) {
+    void check_mp_odd_cubic_fresh_partition(OddCubicPartitionFamily family) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -9734,6 +9737,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         struct GradedPicardProbe : GradedTaylorPicardIntegrator {
             using GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator;
             using GradedTaylorPicardIntegrator::_mp_numerical_producer;
+        };
+        struct SelfBoundingProbe : TaylorSeriesBounderIntegrator {
+            using TaylorSeriesBounderIntegrator::TaylorSeriesBounderIntegrator;
+            using TaylorSeriesBounderIntegrator::_mp_numerical_producer;
         };
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const auto halves = chart.split(0u);
@@ -9777,6 +9784,29 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 const FloatMP limit = hlf(B(leaf_error)+B(root_error)).value();
                 ARIADNE_TESTING_EXPECT_EQUAL(limit.precision(), precision);
                 ARIADNE_TESTING_REQUIRE(leaf_error < limit && limit < root_error);
+
+                if (family == OddCubicPartitionFamily::SelfBounding) {
+                    // The self-inclusion theorem is independent of auxiliary
+                    // Euler partition geometry, and its tolerance is strict.
+                    ARIADNE_TESTING_PROVE(producer->strict_maximum_error());
+                    solver.set_bounding_partition_depth(1u);
+                    auto auxiliary = solver._mp_numerical_producer(broad);
+                    const auto auxiliary_candidate = auxiliary->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+                    ARIADNE_TESTING_REQUIRE(auxiliary_candidate != nullptr);
+                    const auto auxiliary_root = auxiliary->certify(*auxiliary_candidate, chart);
+                    ARIADNE_TESTING_REQUIRE(auxiliary_root.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(maximum(*auxiliary_root), root_error);
+                    solver.set_bounding_partition_depth(0u);
+                    auto equality = solver._mp_numerical_producer(root_error);
+                    const auto equality_candidate = equality->generate(FixedNumericalRequest(fixed), 0u, std::nullopt);
+                    ARIADNE_TESTING_REQUIRE(equality_candidate != nullptr);
+                    const auto equality_proof = equality->certify(*equality_candidate, chart);
+                    ARIADNE_TESTING_REQUIRE(equality_proof.has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(maximum(*equality_proof), root_error);
+                    ARIADNE_TESTING_PROVE(native_parameter_proof_status(equality_proof,
+                        equality->maximum_error(), equality->strict_maximum_error()) == NativeParameterProofStatus::AboveTolerance);
+                    ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException, solver.step_native(fixed, root_error));
+                }
 
                 // Recreate the actual producer at the selected tolerance.
                 // Ensure the discrimination survives its configured limit.
@@ -9832,7 +9862,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
                 ARIADNE_TESTING_EXPECT_EQUAL(carried.model(0u).error().raw(), zero);
             };
-            if (picard) {
+            if (family == OddCubicPartitionFamily::SelfBounding) {
+                SelfBoundingProbe self_bounding(StepMaximumError(1.0), TrivialSweeper<FloatDP>(dp),
+                    DEFAULT_LIPSCHITZ_TOLERANCE, Order(1u));
+                // This external Euler tolerance would reject h=1/8 for x'=x.
+                // The producer must establish existence by self-inclusion.
+                self_bounding.set_bounder(EulerBounder(LipschitzTolerance(0.0009765625_x), DEFAULT_MINIMUM_STEP_SIZE));
+                check(self_bounding);
+            } else if (family == OddCubicPartitionFamily::Picard) {
                 PicardProbe ordinary(StepMaximumError(1.0), TrivialSweeper<FloatDP>(dp),
                     DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(2u), MaximumTemporalOrder(2u));
                 GradedPicardProbe graded(StepMaximumError(1.0), Order(2u));
@@ -9854,12 +9891,17 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 
     //! \brief Classical and direct graded SERIES: fixed first-order coefficients.
     void test_mp_series_fresh_partition() {
-        check_mp_odd_cubic_fresh_partition(false);
+        check_mp_odd_cubic_fresh_partition(OddCubicPartitionFamily::Series);
     }
 
     //! \brief Ordinary and graded Picard: fixed recurrence and refinement settings.
     void test_mp_picard_fresh_partition() {
-        check_mp_odd_cubic_fresh_partition(true);
+        check_mp_odd_cubic_fresh_partition(OddCubicPartitionFamily::Picard);
+    }
+
+    //! \brief Self-bounding SERIES: genuine self-inclusion and strict accuracy.
+    void test_mp_self_bounding_fresh_partition() {
+        check_mp_odd_cubic_fresh_partition(OddCubicPartitionFamily::SelfBounding);
     }
 
     void test_mp_classical_series_public_continuation() {
@@ -11647,6 +11689,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_series_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_fresh_partition);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
