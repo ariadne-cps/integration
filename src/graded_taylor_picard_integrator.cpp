@@ -605,6 +605,29 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     return TypedTaylorPicardLeafEvidence<Model>{std::move(solution_box), std::move(*errors)};
 }
 
+//! \brief The full-chart certificate is usable only for covered observations.
+std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_direct_leaf(
+    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters) {
+    const auto observation = IntegrationDetail::carried_argument_observation(
+        candidate.mapping, candidate.mapping.domain(), leaf);
+    if (!definitely(subset(observation, candidate.reference_chart.initial)) ||
+        (observed_parameters && !definitely(subset(*observed_parameters, candidate.reference_chart.parameters))))
+        return std::nullopt;
+    return evaluate_graded_picard_direct(candidate);
+}
+
+std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelMP>>
+evaluate_mp_graded_picard_direct_leaf(
+    const IntegrationDetail::MPGradedPicardStepCandidate& candidate,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& states,
+    const ValidatedVectorMultivariateTaylorFunctionModelMP::RangeType& parameters) {
+    const auto precision = candidate.point.precision();
+    (void)IntegrationDetail::enclosing_function_chart(states, candidate.reference_chart.initial, precision);
+    (void)IntegrationDetail::enclosing_function_chart(parameters, candidate.reference_chart.parameters, precision);
+    return evaluate_graded_picard_direct(candidate);
+}
+
 std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
     const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
     const ExactBoxType* observed_parameters) {
@@ -674,7 +697,8 @@ IntegrationDetail::make_mp_picard_producer(const GradedTaylorPicardIntegrator& s
         return prepare_mp_graded_picard_candidate(solver, field, mapping, chart, limit);
     };
     return make_ordinary_additive_producer<MPGradedPicardStepCandidate, TypedTaylorPicardLeafEvidence<Model>, FloatMP>(
-        limit, prepare, evaluate_mp_graded_picard_native_observation, 1u, false, true, &solver.function_factory());
+        limit, prepare, evaluate_mp_graded_picard_native_observation, 1u, false, true, &solver.function_factory(),
+        {}, std::nullopt, evaluate_mp_graded_picard_direct_leaf);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>
@@ -692,7 +716,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
         return prepare_dp_graded_picard_candidate(*this, field, mapping, chart, this->_diagnostics);
     };
     return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(
-        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf, 1u, false, true);
+        FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf, 1u, false, true,
+        nullptr, {}, std::nullopt, evaluate_graded_picard_direct_leaf);
 }
 
 } // namespace Ariadne

@@ -77,14 +77,15 @@ struct OrdinaryAdditiveLayout {
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
 template<class NativeCandidate, class LeafEvidence,
-         class Raw = FloatDP, class PrepareNative, class EvaluateNative>
+         class Raw = FloatDP, class PrepareNative, class EvaluateNative, class PreferredNative = std::nullptr_t>
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinary_additive_producer(
     const std::type_identity_t<std::optional<Raw>>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
     bool strict_maximum_error = false, bool extended_chart = false,
     const ValidatedFunctionPatchFactory* native_factory = nullptr,
     OrdinaryAdditiveLayout layout = {},
-    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt) {
+    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt,
+    PreferredNative evaluate_preferred = nullptr) {
     using namespace IntegrationDetail;
     using Model = std::decay_t<decltype(ordinary_native_point(std::declval<const NativeCandidate&>()))>;
     using Maps = TypedNativeParameterAdditiveMaps<Model>;
@@ -242,84 +243,104 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             return std::nullopt;
         }
     };
-    const auto certify = [evaluate_native, layout](const SeriesCandidate& candidate, const ExactBoxType& domain)
-        -> std::optional<Proof> {
-        auto proof = [&]() {
-            AffineProfileTimer local_timer(AffineProfileStage::ProducerLocalCertification);
-            if constexpr (std::is_same_v<Raw, FloatDP>) {
-                const auto observed = candidate.conditioning
-                    ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
-                          candidate.native_parameters, candidate.splitting_map().domain(), domain))
-                    : std::nullopt;
-                if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
-                    return evaluate_native(candidate.native, domain, observed ? &*observed : nullptr);
-                } else {
-                    if (observed) throw std::logic_error("Native proof does not support conditioned observations");
-                    return evaluate_native(candidate.native, domain);
-                }
-            } else {
-                const auto& mapping = native_picard_model<Model>(candidate.splitting_map());
-                const Model* conditioning = candidate.conditioning
-                    ? &native_picard_model<Model>(*candidate.conditioning) : nullptr;
-                const auto combined = carried_state_parameter_range(mapping, candidate.carried_parameters, domain, conditioning);
-                const auto precision = mapping.precision();
-                using RangeBox = typename Model::RangeType;
-                using RangeInterval = typename RangeBox::IntervalType;
-                const SizeType n = mapping.result_size();
-                RangeBox states(n, RangeInterval(0, 0, precision));
-                RangeBox parameters(UpperBoxType(candidate.native_parameters), precision);
-                for (SizeType i = 0u; i != n; ++i) states[i] = combined[i];
-                for (SizeType j = 0u; j != candidate.carried_parameters.dimension(); ++j)
-                    parameters[j] = combined[n + j];
-                return evaluate_native(candidate.native, states, parameters);
-            }
-        }();
-        if (!proof) return std::nullopt;
-        const Envelope correction = ordinary_native_correction<Raw>(*proof);
-        auto local_error = typed_native_additive_error_envelope(candidate.local, correction);
-        if (!local_error) return std::nullopt;
-        auto carried_error = candidate.symbolic ? std::nullopt
-            : typed_native_additive_error_envelope(candidate.carried, correction);
-        if (!candidate.symbolic && !carried_error) return std::nullopt;
-        if (layout.check_corrected_ranges) {
-            // Validate complete corrected local maps, not a local replacement
-            // of the fixed point. Internal existence tubes are not hard bounds.
-            const auto checked_range = [](Model patch, const std::vector<Raw>& errors)
-                -> std::optional<typename Model::RangeType> {
-                for (SizeType i = 0u; i != patch.result_size(); ++i)
-                    patch.model(i).set_error(Error<Raw>(errors[i]));
-                const auto enclosure = patch.range();
-                for (SizeType i = 0u; i != enclosure.dimension(); ++i) {
-                    const auto lo = enclosure[i].lower_bound().raw();
-                    const auto hi = enclosure[i].upper_bound().raw();
-                    if (lo.precision() != patch.precision() || hi.precision() != patch.precision() ||
-                        !is_finite(lo) || !is_finite(hi) || !(lo <= hi)) return std::nullopt;
-                }
-                return enclosure;
-            };
-            const auto& chart = candidate.reference_chart;
-            for (SizeType i = 0u; i != candidate.local.reaches.size(); ++i) {
-                const auto local_tube = checked_range(candidate.local.reaches[i], local_error->reach[i]);
-                if (!local_tube) return std::nullopt;
-                if (!chart.supplied_bound_is_existence_evidence) {
-                    if constexpr (std::is_same_v<Raw, FloatDP>) {
-                        if (chart.supplied_bound &&
-                            !definitely(subset(cast_exact_box(UpperBoxType(*local_tube)), cast_exact_box(*chart.supplied_bound))))
-                            return std::nullopt;
-                    } else {
-                        if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(*local_tube)))
-                            return std::nullopt;
+    const auto certify = [evaluate_native, evaluate_preferred, layout](const SeriesCandidate& candidate, const ExactBoxType& domain,
+        const std::optional<Raw>& active_limit, bool strict) -> std::optional<Proof> {
+        AffineProfileTimer local_timer(AffineProfileStage::ProducerLocalCertification);
+        const auto complete_proof = [&](std::optional<LeafEvidence> proof) -> std::optional<Proof> {
+            local_timer.stop();
+            if (!proof) return std::nullopt;
+            const Envelope correction = ordinary_native_correction<Raw>(*proof);
+            auto local_error = typed_native_additive_error_envelope(candidate.local, correction);
+            if (!local_error) return std::nullopt;
+            auto carried_error = candidate.symbolic ? std::nullopt
+                : typed_native_additive_error_envelope(candidate.carried, correction);
+            if (!candidate.symbolic && !carried_error) return std::nullopt;
+            if (layout.check_corrected_ranges) {
+                // Validate complete corrected local maps, not a local replacement
+                // of the fixed point. Internal existence tubes are not hard bounds.
+                const auto checked_range = [](Model patch, const std::vector<Raw>& errors)
+                    -> std::optional<typename Model::RangeType> {
+                    for (SizeType i = 0u; i != patch.result_size(); ++i)
+                        patch.model(i).set_error(Error<Raw>(errors[i]));
+                    const auto enclosure = patch.range();
+                    for (SizeType i = 0u; i != enclosure.dimension(); ++i) {
+                        const auto lo = enclosure[i].lower_bound().raw();
+                        const auto hi = enclosure[i].upper_bound().raw();
+                        if (lo.precision() != patch.precision() || hi.precision() != patch.precision() ||
+                            !is_finite(lo) || !is_finite(hi) || !(lo <= hi)) return std::nullopt;
                     }
+                    return enclosure;
+                };
+                const auto& chart = candidate.reference_chart;
+                for (SizeType i = 0u; i != candidate.local.reaches.size(); ++i) {
+                    const auto local_tube = checked_range(candidate.local.reaches[i], local_error->reach[i]);
+                    if (!local_tube) return std::nullopt;
+                    if (!chart.supplied_bound_is_existence_evidence) {
+                        if constexpr (std::is_same_v<Raw, FloatDP>) {
+                            if (chart.supplied_bound &&
+                                !definitely(subset(cast_exact_box(UpperBoxType(*local_tube)), cast_exact_box(*chart.supplied_bound))))
+                                return std::nullopt;
+                        } else {
+                            if (!native_mp_supplied_flow_tube_contains(chart, cast_singleton(*local_tube)))
+                                return std::nullopt;
+                        }
+                    }
+                    if (carried_error && !checked_range(candidate.carried.reaches[i], carried_error->reach[i]))
+                        return std::nullopt;
                 }
-                if (carried_error && !checked_range(candidate.carried.reaches[i], carried_error->reach[i]))
+                if (!checked_range(candidate.local.endpoint, local_error->endpoint) ||
+                    (carried_error && !checked_range(candidate.carried.endpoint, carried_error->endpoint)))
                     return std::nullopt;
             }
-            if (!checked_range(candidate.local.endpoint, local_error->endpoint) ||
-                (carried_error && !checked_range(candidate.carried.endpoint, carried_error->endpoint)))
-                return std::nullopt;
+            return Proof{std::move(*proof), std::move(*local_error),
+                std::move(carried_error)};
+        };
+        // Build the complete local envelope before selecting a proof. Both
+        // attempts share the same carried observation and assembly checks.
+        const auto evaluate = [&](const auto&... args) -> std::optional<Proof> {
+            const auto fallback = [&]() {
+                AffineProfileTimer fallback_timer(AffineProfileStage::ProducerLocalCertification);
+                auto native_proof = evaluate_native(candidate.native, args...);
+                fallback_timer.stop();
+                return complete_proof(std::move(native_proof));
+            };
+            if constexpr (!std::is_same_v<PreferredNative, std::nullptr_t>) {
+                // A full-chart preferred proof cannot exploit leaf-specific
+                // tightening. Do not retry it on every split leaf.
+                if (definitely(domain == candidate.splitting_map().domain())) {
+                    auto preferred = complete_proof(evaluate_preferred(candidate.native, args...));
+                    return prefer_native_parameter_proof(std::move(preferred), fallback, active_limit, strict);
+                }
+            }
+            return fallback();
+        };
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            const auto observed = candidate.conditioning
+                ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
+                      candidate.native_parameters, candidate.splitting_map().domain(), domain))
+                : std::nullopt;
+            if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
+                return evaluate(domain, observed ? &*observed : nullptr);
+            } else {
+                if (observed) throw std::logic_error("Native proof does not support conditioned observations");
+                return evaluate(domain);
+            }
+        } else {
+            const auto& mapping = native_picard_model<Model>(candidate.splitting_map());
+            const Model* conditioning = candidate.conditioning
+                ? &native_picard_model<Model>(*candidate.conditioning) : nullptr;
+            const auto combined = carried_state_parameter_range(mapping, candidate.carried_parameters, domain, conditioning);
+            const auto precision = mapping.precision();
+            using RangeBox = typename Model::RangeType;
+            using RangeInterval = typename RangeBox::IntervalType;
+            const SizeType n = mapping.result_size();
+            RangeBox states(n, RangeInterval(0, 0, precision));
+            RangeBox parameters(UpperBoxType(candidate.native_parameters), precision);
+            for (SizeType i = 0u; i != n; ++i) states[i] = combined[i];
+            for (SizeType j = 0u; j != candidate.carried_parameters.dimension(); ++j)
+                parameters[j] = combined[n + j];
+            return evaluate(states, parameters);
         }
-        return Proof{std::move(*proof), std::move(*local_error),
-            std::move(carried_error)};
     };
     const auto assemble = [layout, output_compression](const SeriesCandidate& candidate, const auto& certificates) {
         const auto correction = covering_parameter_errors(certificates,

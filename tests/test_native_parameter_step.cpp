@@ -7270,6 +7270,53 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 ARIADNE_TESTING_PROVE(refines(expected, cast_singleton(proof->solution_bound[0u])));
             }
         }
+        // Exercise the real type-erased producer, including the complete
+        // additive envelope and the active transaction budget. No fallback
+        // defect ranges are needed for this exact full-chart certificate.
+        {
+            const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, 2u, zero);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(sweeper));
+            GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(2u));
+            solver.set_function_factory(factory);
+            solver.set_maximum_error_refinement_iterations(1u);
+            const Raw limit(0x1p-20_x, precision);
+            const auto producer = [&]() {
+                if constexpr (std::is_same_v<Raw, FloatDP>)
+                    return NumericalProducerTestAccess::producer(solver);
+                else
+                    return NumericalProducerTestAccess::producer(solver, limit);
+            }();
+            const ValidatedIntegrationRequest request(constant_field, exact_candidate.mapping, suggest(h));
+            const auto prepared = producer->generate(
+                FixedNumericalRequest(NumericalProducerTestAccess::fixed_request(request)), 0u, std::nullopt);
+            ARIADNE_TESTING_REQUIRE(prepared != nullptr);
+            const auto certify_profiled = [&](const ExactBoxType& domain, const std::optional<Raw>& budget,
+                                               bool strict, AffineStepProfile& profile) {
+                ScopedAffineStepProfile scope(&profile);
+                return producer->certify_with_budget(*prepared, domain, budget, strict);
+            };
+            const auto defect_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectRange);
+            AffineStepProfile root_profile;
+            const auto root = certify_profiled(initial, std::optional<Raw>(limit), false, root_profile);
+            ARIADNE_TESTING_PROVE(native_parameter_proof_status(root, std::optional<Raw>(limit)) ==
+                                  NativeParameterProofStatus::Certified);
+            ARIADNE_TESTING_EXPECT_EQUAL(root_profile.measurements[defect_stage].calls, 0u);
+
+            // Strict zero is deliberately impossible: even a valid direct
+            // proof must try the fallback on the same candidate and domain.
+            AffineStepProfile strict_profile;
+            const auto strict_proof = certify_profiled(initial, std::optional<Raw>(zero), true, strict_profile);
+            ARIADNE_TESTING_PROVE(native_parameter_proof_status(strict_proof, std::optional<Raw>(zero), true) ==
+                                  NativeParameterProofStatus::AboveTolerance);
+            ARIADNE_TESTING_PROVE(strict_profile.measurements[defect_stage].calls > 0u);
+
+            AffineStepProfile leaf_profile;
+            const auto leaf = certify_profiled(initial.split(0u).first, std::optional<Raw>(limit), false, leaf_profile);
+            ARIADNE_TESTING_PROVE(native_parameter_proof_status(leaf, std::optional<Raw>(limit)) ==
+                                  NativeParameterProofStatus::Certified);
+            ARIADNE_TESTING_PROVE(leaf_profile.measurements[defect_stage].calls > 0u);
+        }
+
         auto inadmissible = exact_candidate;
         inadmissible.reference_chart.supplied_bound = UpperBoxType(initial);
         ARIADNE_TESTING_PROVE(!direct(inadmissible).has_value());
