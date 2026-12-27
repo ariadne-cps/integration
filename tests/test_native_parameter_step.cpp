@@ -1318,7 +1318,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const auto maximum = [](const NumericalCertificate& proof) {
             return max(proof.errors.reach[0u][0u], proof.errors.endpoint[0u]);
         };
-        const FloatDP root_error = maximum(*root);
+        // A broad budget may select the cheap certificate while a tight
+        // budget triggers the defect certificate. Probe both on the same
+        // proposal: strict zero cannot accept any nonnegative error.
+        const auto fallback_root = producer->certify_with_budget(*candidate, chart,
+            std::optional<FloatDP>(FloatDP(0u, dp)), true);
+        ARIADNE_TESTING_REQUIRE(fallback_root.has_value());
+        const FloatDP root_error = min(maximum(*root), maximum(*fallback_root));
         const FloatDP leaf_error = max(maximum(*left), maximum(*right));
         ARIADNE_TESTING_REQUIRE(leaf_error < root_error);
         const double tolerance = (leaf_error.get_d() + root_error.get_d()) / 2.0;
@@ -10023,7 +10029,15 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     for (const auto& radius : proof.errors.endpoint) error = max(error, radius);
                     return error;
                 };
-                const auto root_error = maximum(*root);
+                auto root_error = maximum(*root);
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(solver)>, GradedPicardProbe>) {
+                    // Both root certificates must fail the discriminating
+                    // budget, not just the preferred broad-budget proof.
+                    const auto fallback_root = producer->certify_with_budget(*candidate, chart,
+                        std::optional<FloatMP>(zero), true);
+                    ARIADNE_TESTING_REQUIRE(fallback_root.has_value());
+                    root_error = min(root_error, maximum(*fallback_root));
+                }
                 const auto leaf_error = max(maximum(*left), maximum(*right));
                 ARIADNE_TESTING_REQUIRE(leaf_error < root_error);
                 const FloatMP limit = hlf(B(leaf_error)+B(root_error)).value();
