@@ -245,6 +245,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
     };
     const auto certify = [evaluate_native, evaluate_preferred, layout](const SeriesCandidate& candidate, const ExactBoxType& domain,
         const std::optional<Raw>& active_limit, bool strict) -> std::optional<Proof> {
+        // The preferred evaluator is intentionally absent for single-certificate producers.
+        if constexpr (std::is_same_v<PreferredNative, std::nullptr_t>) {
+            (void)evaluate_preferred;
+        }
         AffineProfileTimer local_timer(AffineProfileStage::ProducerLocalCertification);
         const auto complete_proof = [&](std::optional<LeafEvidence> proof) -> std::optional<Proof> {
             local_timer.stop();
