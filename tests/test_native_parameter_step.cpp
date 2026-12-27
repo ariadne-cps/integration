@@ -9711,11 +9711,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    //! \brief Distinguish genuine MP SERIES leaf accuracy from global candidate availability.
+    //! \brief Distinguish genuine MP leaf accuracy from global candidate availability.
     //! \details Use the odd cubic carried chart of the existing DP regressions.
     //! Measure actual root and half-chart certificates at native precision,
     //! then fix a tolerance strictly between them. No synthetic leaf predicate.
-    void test_mp_series_fresh_partition() {
+    void check_mp_odd_cubic_fresh_partition(bool picard) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -9726,6 +9726,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         struct GradedProbe : GradedTaylorSeriesIntegrator {
             using GradedTaylorSeriesIntegrator::GradedTaylorSeriesIntegrator;
             using GradedTaylorSeriesIntegrator::_mp_numerical_producer;
+        };
+        struct PicardProbe : TaylorPicardIntegrator {
+            using TaylorPicardIntegrator::TaylorPicardIntegrator;
+            using TaylorPicardIntegrator::_mp_numerical_producer;
+        };
+        struct GradedPicardProbe : GradedTaylorPicardIntegrator {
+            using GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator;
+            using GradedTaylorPicardIntegrator::_mp_numerical_producer;
         };
         const ExactBoxType chart{{0.0_x, 1.0_x}};
         const auto halves = chart.split(0u);
@@ -9824,15 +9832,34 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
                 ARIADNE_TESTING_EXPECT_EQUAL(carried.model(0u).error().raw(), zero);
             };
-            ClassicalProbe classical(StepMaximumError(1.0), Order(1u));
-            GradedProbe graded(StepMaximumError(1.0));
-            graded.set_minimum_spacial_order(1u);
-            graded.set_maximum_spacial_order(1u);
-            graded.set_minimum_temporal_order(1u);
-            graded.set_maximum_temporal_order(1u);
-            check(classical);
-            check(graded);
+            if (picard) {
+                PicardProbe ordinary(StepMaximumError(1.0), TrivialSweeper<FloatDP>(dp),
+                    DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(2u), MaximumTemporalOrder(2u));
+                GradedPicardProbe graded(StepMaximumError(1.0), Order(2u));
+                graded.set_maximum_error_refinement_iterations(1u);
+                check(ordinary);
+                check(graded);
+            } else {
+                ClassicalProbe classical(StepMaximumError(1.0), Order(1u));
+                GradedProbe graded(StepMaximumError(1.0));
+                graded.set_minimum_spacial_order(1u);
+                graded.set_maximum_spacial_order(1u);
+                graded.set_minimum_temporal_order(1u);
+                graded.set_maximum_temporal_order(1u);
+                check(classical);
+                check(graded);
+            }
         }
+    }
+
+    //! \brief Classical and direct graded SERIES: fixed first-order coefficients.
+    void test_mp_series_fresh_partition() {
+        check_mp_odd_cubic_fresh_partition(false);
+    }
+
+    //! \brief Ordinary and graded Picard: fixed recurrence and refinement settings.
+    void test_mp_picard_fresh_partition() {
+        check_mp_odd_cubic_fresh_partition(true);
     }
 
     void test_mp_classical_series_public_continuation() {
@@ -11619,6 +11646,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_series_fresh_partition);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_fresh_partition);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_series_public_continuation);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
