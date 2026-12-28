@@ -8354,7 +8354,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         };
         // A replay tail must use its own outputs and the production stopping
         // rule. A zero defect and a half-contraction give exact dyadic radii.
-        const auto check_tail = []<class Raw>(const Raw& one) {
+        const auto check_tail = [this]<class Raw>(const Raw& one) {
             const auto pr = one.precision();
             const Raw zero(0u, pr), half(0.5_x, pr);
             const TypedPicardBoundedImageReplay<Raw> contraction(
