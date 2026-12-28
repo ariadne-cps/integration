@@ -479,9 +479,8 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     for (;; ++iteration) {
         retain_update("refinement_fphi", "refinement_phi", iteration);
         const auto new_errors = picard_component_radii(native_picard_model<Model>(phi));
-        if (solver.maximum_error_refinement_iterations() != 0u &&
-            iteration >= solver.maximum_error_refinement_iterations()) break;
-        if (!picard_refinement_improved(errors, new_errors,
+        if (!picard_refinement_should_continue(errors, new_errors, iteration,
+                solver.maximum_error_refinement_iterations(),
                 solver.error_refinement_minimum_improvement_percentage())) break;
         errors = new_errors;
     }

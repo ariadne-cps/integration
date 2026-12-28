@@ -8352,6 +8352,31 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_PROVE(!picard_refinement_improved(std::vector<Raw>{zero},
                 std::vector<Raw>{zero}, 0.5_x));
         };
+        // A replay tail must use its own outputs and the production stopping
+        // rule. A zero defect and a half-contraction give exact dyadic radii.
+        const auto check_tail = []<class Raw>(const Raw& one) {
+            const auto pr = one.precision();
+            const Raw zero(0u, pr), half(0.5_x, pr);
+            const TypedPicardBoundedImageReplay<Raw> contraction(
+                TypedPicardRadiusKernel<Raw>{one, {half}, {zero}}, {one});
+            const auto tail = picard_replay_refinement_tail(contraction, {one}, 2u, 4u, 0.25_x);
+            ARIADNE_TESTING_REQUIRE(tail.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(tail->updates, 3u);
+            ARIADNE_TESTING_PROVE(tail->radii[0u] == Raw(0.125_x, pr));
+            const auto stopped = picard_replay_refinement_tail(contraction, {one}, 1u, 0u, 0.75_x);
+            ARIADNE_TESTING_REQUIRE(stopped.has_value());
+            ARIADNE_TESTING_EXPECT_EQUAL(stopped->updates, 1u);
+            ARIADNE_TESTING_PROVE(stopped->radii[0u] == half);
+            const TypedPicardBoundedImageReplay<Raw> outside(
+                TypedPicardRadiusKernel<Raw>{one, {half, zero, zero, one}, {zero, one}}, {one, one});
+            // First component improves, second exceeds the cap: the second
+            // application must refuse this new input rather than reuse a native one.
+            ARIADNE_TESTING_PROVE(!picard_replay_refinement_tail(outside, {one, one}, 1u, 4u, 0.25_x).has_value());
+            ARIADNE_TESTING_PROVE(picard_refinement_should_continue(std::vector<Raw>{one},
+                std::vector<Raw>{one}, 0u, 1u, 0.25_x));
+        };
+        check_tail(FloatDP(1u, dp));
+        check_tail(FloatMP(1u, MultiplePrecision(128_bits)));
         check(FloatDP(0.5_x, dp), FloatDP(0x1p-52_x, dp));
         for (const MultiplePrecision pr : {MultiplePrecision(53_bits), MultiplePrecision(128_bits), MultiplePrecision(256_bits)}) {
             const FloatMP delta(pr.bits() == 53u ? 0x1p-52_x :

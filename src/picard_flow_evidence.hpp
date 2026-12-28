@@ -132,6 +132,19 @@ bool picard_refinement_improved(const std::vector<Raw>& before,
     return improved;
 }
 
+//! \brief Continue refinement after an actual update, with zero meaning unlimited.
+//! \details Iteration zero is the mandatory validation image, followed by at
+//! least one refinement. Preserve the cap short circuit before the numeric
+//! improvement test. Shared by the primary recurrence and replay experiments.
+template<class Raw>
+bool picard_refinement_should_continue(const std::vector<Raw>& before,
+    const std::vector<Raw>& after, SizeType iteration, SizeType maximum_iterations,
+    const ExactDouble& fraction) {
+    if (iteration == 0u) return true;
+    if (maximum_iterations != 0u && iteration >= maximum_iterations) return false;
+    return picard_refinement_improved(before, after, fraction);
+}
+
 //! \brief Exact equality of finite stored native models on the same chart.
 //! \details Used only to reuse validated numerical evidence for the same
 //! represented polynomial and error. Degree, term count and approximate
@@ -613,6 +626,36 @@ class TypedPicardBoundedImageReplay {
         return _kernel.apply(radii);
     }
 };
+
+//! \brief Result of an experimental refinement tail with radius feedback.
+template<class Raw>
+struct TypedPicardReplayTail {
+    std::vector<Raw> radii;
+    SizeType updates;
+};
+
+//! \brief Replay from an observed stationary centre and current input radii.
+//! \details Each subsequent input is the previous replay output, never a
+//! recorded future native radius. Return inconclusive on a cap/finite failure.
+//! This is an integral-image experiment, not a solution certificate or a
+//! production substitution; the caller must establish the first eligible
+//! refinement index using already executed native updates.
+template<class Raw>
+std::optional<TypedPicardReplayTail<Raw>> picard_replay_refinement_tail(
+    const TypedPicardBoundedImageReplay<Raw>& replay, std::vector<Raw> radii,
+    SizeType first_iteration, SizeType maximum_iterations, const ExactDouble& fraction) {
+    if (first_iteration == 0u || (maximum_iterations != 0u && first_iteration > maximum_iterations))
+        throw std::invalid_argument("Invalid Picard replay refinement index");
+    SizeType updates = 0u;
+    for (SizeType iteration = first_iteration; ; ++iteration) {
+        auto next = replay.apply(radii);
+        if (!next) return std::nullopt;
+        ++updates;
+        if (!picard_refinement_should_continue(radii, *next, iteration, maximum_iterations, fraction))
+            return TypedPicardReplayTail<Raw>{std::move(*next), updates};
+        radii = std::move(*next);
+    }
+}
 
 //! \brief Experimental remainder-only image preparation on the complete native chart.
 //! \details The defect bounding method is independent of the recurrence and
