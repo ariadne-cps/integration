@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "function/box_function.hpp"
@@ -139,8 +140,8 @@ inline List<ArgumentParser> argument_parsers(Options& options) {
             }));
     };
     choice("mode", "autonomous, shared or both", options.mode, {"autonomous", "shared", "both"});
-    choice("range-evaluation", "apply, native, bernstein, combined or all", options.range_evaluation,
-           {"apply", "native", "bernstein", "combined", "all"});
+    choice("range-evaluation", "apply, taylor, bernstein, taylor-bernstein or all", options.range_evaluation,
+           {"apply", "taylor", "bernstein", "taylor-bernstein", "all"});
     parsers.append(make_valued_argument_parser("", "csv", "Per-sample CSV output",
         [&options](const String& value) -> VoidFunction {
             const std::string filename(value);
@@ -158,7 +159,7 @@ inline List<ArgumentParser> argument_parsers(Options& options) {
 
 struct RangePlan {
     const char* label;
-    std::optional<BoundingMethod> method;
+    std::optional<BoundingSelection> method;
     SizeType depth;
 };
 
@@ -168,22 +169,24 @@ inline std::vector<RangePlan> range_plans(const Options& options, bool cvdp) {
     // Keep the historical guard gate fixed for SPRE, independent of the diagnostic method.
     if (!cvdp || selection == "all" || selection == "apply")
         plans.push_back({"apply", std::nullopt, 0u});
-    if (selection == "all" || selection == "native")
-        plans.push_back({"native", BoundingMethod::Native, 0u});
+    if (selection == "all" || selection == "taylor")
+        plans.push_back({"taylor", BoundingSelection{BoundingMethod::Taylor}, 0u});
     const std::vector<SizeType> depths = selection == "all" ? std::vector<SizeType>{0u, 2u, 4u}
                                                            : std::vector<SizeType>{options.bernstein_depth};
     for (const auto depth: depths) {
         if (selection == "all" || selection == "bernstein")
-            plans.push_back({"bernstein", BoundingMethod::Bernstein, depth});
-        if (selection == "all" || selection == "combined")
-            plans.push_back({"combined", BoundingMethod::Combined, depth});
+            plans.push_back({"bernstein", BoundingSelection{BoundingMethod::Bernstein}, depth});
+        if (selection == "all" || selection == "taylor-bernstein")
+            plans.push_back({"taylor-bernstein", BoundingSelection{BoundingPolicy({BoundingMethod::Taylor, BoundingMethod::Bernstein})}, depth});
     }
     return plans;
 }
 
 inline UpperBoxType evaluate_range(const Patch& map, const ExactBoxType& domain, const RangePlan& plan) {
     if (!plan.method) return UpperBoxType(Ariadne::apply(map, domain));
-    return UpperBoxType(map.range(domain, *plan.method, plan.depth));
+    return std::visit([&](const auto& selected) {
+        return UpperBoxType(map.range(domain, selected, plan.depth));
+    }, *plan.method);
 }
 
 template<std::size_t N> using Widths = std::array<double, N>;

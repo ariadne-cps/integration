@@ -7295,7 +7295,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const std::vector<Raw> cap{Raw(0.125_x, precision)};
             for (const bool use_swept_defect : {false, true}) {
                 const auto& inclusion = use_swept_defect ? swept : unswept;
-                for (const auto defect_method : {BoundingMethod::Bernstein, BoundingMethod::Native}) {
+                for (const auto defect_method : {BoundingMethod::Bernstein, BoundingMethod::Taylor}) {
                     if (use_swept_defect && defect_method == BoundingMethod::Bernstein) continue;
                     AffineStepProfile replay_profile;
                     auto replay = [&]() {
@@ -7350,7 +7350,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             const TypedGradedPicardRecurrence<Model> analytic_recurrence(analytic,
                 fixed, native_picard_model<Model>(suffix), std::vector<Model>{fixed}, fixed, defect_sweeper);
             const auto analytic_replay = prepare_picard_bounded_image_replay(analytic,
-                analytic_recurrence.defects().inclusion, replay_duration, cap, BoundingMethod::Native);
+                analytic_recurrence.defects().inclusion, replay_duration, cap, BoundingMethod::Taylor);
             ARIADNE_TESTING_REQUIRE(analytic_replay.has_value());
             const auto analytic_radii = analytic_replay->apply(cap);
             ARIADNE_TESTING_REQUIRE(analytic_radii.has_value());

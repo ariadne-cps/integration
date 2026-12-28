@@ -83,7 +83,7 @@ void compare_causal_tail(const char* label, const char* arithmetic, unsigned bit
     const auto fraction = solver.error_refinement_minimum_improvement_percentage();
     const auto prefix = [&]() -> std::ostream& {
         return std::cout << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
-            << csv_error(threshold) << ',' << (defect_method == BoundingMethod::Native ? "native" : "bernstein")
+            << csv_error(threshold) << ',' << (defect_method == BoundingMethod::Taylor ? "taylor" : "bernstein")
             << ',' << (sweep_defect ? "graded" : "unswept");
     };
     const auto status = [&](const char* reason) {
@@ -208,7 +208,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
              DegreeType graded_order, const Raw& threshold, BoundingMethod defect_method, bool sweep_defect,
              bool causal) {
     const char* sweeper_label = sweep_defect ? "graded" : "unswept";
-    const char* method_label = defect_method == BoundingMethod::Native ? "native" : "bernstein";
+    const char* method_label = defect_method == BoundingMethod::Taylor ? "taylor" : "bernstein";
     std::cout << "BEGIN," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
               << csv_error(threshold) << ',' << method_label << ',' << sweeper_label << std::endl;
     const StepSizeType h(0.03125_x);
@@ -409,12 +409,12 @@ void campaign(const char* arithmetic, unsigned bits, typename Raw::PrecisionType
 } // namespace
 
 int main(int argc, char** argv) {
-    const std::string_view mode = argc >= 2 ? std::string_view(argv[1]) : std::string_view("--native");
+    const std::string_view mode = argc >= 2 ? std::string_view(argv[1]) : std::string_view("--taylor");
     const std::string_view policy = argc >= 3 ? std::string_view(argv[2]) : std::string_view("--swept");
     const std::string_view experiment = argc >= 4 ? std::string_view(argv[3]) : std::string_view("--matched");
-    if (argc > 4 || (mode != "--native" && mode != "--bernstein" && mode != "--both") ||
+    if (argc > 4 || (mode != "--taylor" && mode != "--bernstein" && mode != "--both") ||
         (policy != "--swept" && policy != "--unswept") || (experiment != "--matched" && experiment != "--causal")) {
-        std::cerr << "Usage: benchmark_graded_picard_replay [--native|--bernstein|--both] [--swept|--unswept] [--matched|--causal]\n";
+        std::cerr << "Usage: benchmark_graded_picard_replay [--taylor|--bernstein|--both] [--swept|--unswept] [--matched|--causal]\n";
         return 2;
     }
     std::cout << std::setprecision(17)
@@ -435,7 +435,7 @@ int main(int argc, char** argv) {
         campaign<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>("MP", 53u, MultiplePrecision(53_bits), defect_method, sweep_defect, causal);
         campaign<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>("MP", 128u, MultiplePrecision(128_bits), defect_method, sweep_defect, causal);
     };
-    if (mode != "--bernstein") run(BoundingMethod::Native);
-    if (mode != "--native") run(BoundingMethod::Bernstein);
+    if (mode != "--bernstein") run(BoundingMethod::Taylor);
+    if (mode != "--taylor") run(BoundingMethod::Bernstein);
     return 0;
 }
