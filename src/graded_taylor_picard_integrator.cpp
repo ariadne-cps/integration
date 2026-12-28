@@ -354,16 +354,29 @@ IntegrationDetail::TypedGradedPicardRecurrence<Model>::defects() const {
     std::call_once(_once, [&]() {
         const Sweeper<PicardRaw<Model>> unswept = TrivialSweeper<PicardRaw<Model>>(_point.precision());
         auto integral = graded_picard_point_update(_field, _previous.front(), _identity, _suffix);
-        auto reference = _previous.front();
-        reference.set_properties(unswept);
-        TypedGradedPicardDefects<Model> result{{_previous.front(), integral - reference}, {}};
+        const auto make_defect = [&](const Model& target) {
+            AffineProfileTimer timer(AffineProfileStage::PicardDefectConstruction);
+            auto reference = target;
+            reference.set_properties(unswept);
+            return integral - reference;
+        };
+        TypedGradedPicardDefects<Model> result{{_previous.front(), make_defect(_previous.front())}, {}};
         result.updates.reserve(_previous.size());
+        bool same_input = true;
         for (SizeType k = 0u; k != _previous.size(); ++k) {
-            if (k != 0u && !same_picard_model(_previous[k-1u], _previous[k]))
+            if (!same_input)
                 integral = graded_picard_point_update(_field, _previous[k], _identity, _suffix);
-            auto next = k + 1u == _previous.size() ? _point : _previous[k + 1u];
-            next.set_properties(unswept);
-            result.updates.push_back({_previous[k], integral - next});
+            const auto& next = k + 1u == _previous.size() ? _point : _previous[k + 1u];
+            const bool same_target = same_picard_model(_previous[k], next);
+            // The preceding defect targets the current input. Reuse its
+            // complete validated subtraction only when BOTH operands match.
+            // Retain every logical update, even when its evidence is reused.
+            if (same_input && same_target)
+                result.updates.push_back(k == 0u ? result.inclusion : result.updates.back());
+            else
+                result.updates.push_back({_previous[k], make_defect(next)});
+            // The target of this update is the input of the next one.
+            same_input = same_target;
         }
         _defects.emplace(std::move(result));
     });

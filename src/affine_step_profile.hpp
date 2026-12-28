@@ -42,6 +42,7 @@ enum class AffineProfileStage : std::size_t {
     PicardPointRange,
     PicardJacobian,
     PicardDefectRange,
+    PicardDefectConstruction,
     Count
 };
 
@@ -224,6 +225,8 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
             return "picard-jacobian";
         case AffineProfileStage::PicardDefectRange:
             return "picard-defect-range";
+        case AffineProfileStage::PicardDefectConstruction:
+            return "picard-defect-construction";
         case AffineProfileStage::Count:
             break;
         default:

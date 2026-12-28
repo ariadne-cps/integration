@@ -7327,12 +7327,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 return producer->certify_with_budget(*prepared, domain, budget, strict);
             };
             const auto defect_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectRange);
+            const auto construction_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectConstruction);
             AffineStepProfile root_profile;
             const auto root = certify_profiled(initial, std::optional<Raw>(limit), false, root_profile);
             ARIADNE_TESTING_PROVE(native_parameter_proof_status(root, std::optional<Raw>(limit)) ==
                                   NativeParameterProofStatus::Certified);
             ARIADNE_TESTING_EXPECT_EQUAL(root_profile.measurements[defect_stage].calls, 0u);
             ARIADNE_TESTING_EXPECT_EQUAL(root_profile.measurements[auxiliary_stage].calls, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(root_profile.measurements[construction_stage].calls, 0u);
 
             // Strict zero is deliberately impossible: even a valid direct
             // proof must try the fallback on the same candidate and domain.
@@ -7346,6 +7348,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             // remainder update, including the initial self-inclusion.
             ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[auxiliary_stage].calls, 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[defect_stage].calls, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(strict_profile.measurements[construction_stage].calls, 1u);
 
             AffineStepProfile leaf_profile;
             const auto leaf = certify_profiled(initial.split(0u).first, std::optional<Raw>(limit), false, leaf_profile);
@@ -7353,6 +7356,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                                   NativeParameterProofStatus::Certified);
             ARIADNE_TESTING_PROVE(leaf_profile.measurements[defect_stage].calls > 0u);
             ARIADNE_TESTING_EXPECT_EQUAL(leaf_profile.measurements[auxiliary_stage].calls, 0u);
+            ARIADNE_TESTING_EXPECT_EQUAL(leaf_profile.measurements[construction_stage].calls, 0u);
+        }
+
+        const auto& stationary_defects = exact_candidate.defects();
+        ARIADNE_TESTING_EXPECT_EQUAL(stationary_defects.updates.size(), exact_candidate.previous().size());
+        for (const auto& evidence : stationary_defects.updates) {
+            ARIADNE_TESTING_PROVE(same_picard_model(evidence.previous, stationary_defects.inclusion.previous));
+            ARIADNE_TESTING_PROVE(same_picard_model(evidence.defect, stationary_defects.inclusion.defect));
         }
 
         auto inadmissible = exact_candidate;
@@ -7392,6 +7403,21 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_REQUIRE(offset.previous().size() == 2u);
         ARIADNE_TESTING_PROVE(!equal_point(offset.previous()[0u], offset.previous()[1u]));
         ARIADNE_TESTING_PROVE(equal_point(offset.previous()[1u], offset.point()));
+        // The first update changes the target despite sharing the initial
+        // integral. The second changes the integral despite a fixed target.
+        // Neither may reuse the preceding complete defect.
+        AffineStepProfile offset_defect_profile;
+        {
+            ScopedAffineStepProfile scope(&offset_defect_profile);
+            const auto& evidence = offset.defects();
+            ARIADNE_TESTING_REQUIRE(evidence.updates.size() == offset.previous().size());
+            for (SizeType k = 0u; k != evidence.updates.size(); ++k)
+                ARIADNE_TESTING_PROVE(same_picard_model(evidence.updates[k].previous, offset.previous()[k]));
+        }
+        const auto auxiliary_stage = static_cast<std::size_t>(AffineProfileStage::PicardAuxiliary);
+        const auto construction_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectConstruction);
+        ARIADNE_TESTING_EXPECT_EQUAL(offset_defect_profile.measurements[auxiliary_stage].calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(offset_defect_profile.measurements[construction_stage].calls, 3u);
 
         // A positive absolute threshold actually removes a retained term.
         // Test the observed centre equality independently of the zero-threshold run.
