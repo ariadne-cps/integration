@@ -7269,6 +7269,61 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(candidate.native_trial_radii[0u] != candidate.native_update_radii.front()[0u]);
         const auto recurrence_stage = static_cast<std::size_t>(AffineProfileStage::SeriesRecurrence);
         ARIADNE_TESTING_EXPECT_EQUAL(changing_radius_profile.measurements[recurrence_stage].calls, 4u);
+
+        // G4 comparison: prepare a bounded integral-image replay for the
+        // actual stationary linear point, but do not replace the primary
+        // swept recurrence. The cached defect is T(P)-P on the wide chart.
+        // Every input radius must stay inside the state rectangle used for
+        // the Jacobian. Compare with the real retained native updates.
+        {
+            using B = typename Model::ValidatedNumericType;
+            const auto& inclusion = candidate.defects().inclusion;
+            const Raw replay_duration(Dyadic(h), precision);
+            const std::vector<Raw> cap{Raw(0.125_x, precision)};
+            AffineStepProfile replay_profile;
+            auto replay = [&]() {
+                ScopedAffineStepProfile scope(&replay_profile);
+                return prepare_picard_bounded_image_replay(field, inclusion, replay_duration, cap);
+            }();
+            ARIADNE_TESTING_REQUIRE(replay.has_value());
+            ARIADNE_TESTING_PROVE(!replay->apply({Raw(0.25_x, precision)}).has_value());
+            ARIADNE_TESTING_PROVE(!prepare_picard_bounded_image_replay(field, inclusion,
+                Raw(0.015625_x, precision), cap).has_value());
+            const auto* input = &candidate.native_trial_radii;
+            for (SizeType k = 0u; k != candidate.native_update_radii.size(); ++k) {
+                std::optional<std::vector<Raw>> image;
+                {
+                    ScopedAffineStepProfile scope(&replay_profile);
+                    image = replay->apply(*input);
+                }
+                ARIADNE_TESTING_REQUIRE(image.has_value());
+                ARIADNE_TESTING_EXPECT_EQUAL((*image)[0u].precision(), precision);
+                // Analytic image for a continuous input P plus a constant
+                // perturbation of either sign. Test both sides of the
+                // integration anchor on the complete native chart.
+                auto enclosed = inclusion.previous;
+                enclosed.model(0u).set_error(Error<Raw>((*image)[0u]));
+                const B initial_value(0.1875_x, precision);
+                for (const B& elapsed : {B(-0.015625_x, precision), B(0.015625_x, precision)}) {
+                    for (const B& perturbation : {B(-(*input)[0u]), B((*input)[0u])}) {
+                        const B expected = initial_value * (B(1u, precision) + elapsed +
+                            sqr(elapsed) / B(2u, precision) +
+                            sqr(elapsed) * elapsed / B(6u, precision)) + perturbation * elapsed;
+                        ARIADNE_TESTING_PROVE(refines(expected, enclosed(Vector<B>{initial_value, elapsed})[0u]));
+                    }
+                }
+                ARIADNE_TESTING_NOTE("Picard fixed-centre replay: precision=" << precision
+                    << " update=" << k << " replay=" << (*image)[0u]
+                    << " native=" << candidate.native_update_radii[k][0u]);
+                input = &candidate.native_update_radii[k];
+            }
+            const auto point_stage = static_cast<std::size_t>(AffineProfileStage::PicardPointRange);
+            const auto jacobian_stage = static_cast<std::size_t>(AffineProfileStage::PicardJacobian);
+            const auto defect_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectRange);
+            ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[point_stage].calls, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[jacobian_stage].calls, 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[defect_stage].calls, 1u);
+        }
         // A constant field has an exact stationary integral image, so the
         // full-chart existence certificate must succeed even at zero radius.
         const ValidatedVectorMultivariateFunction constant_field(EffectiveVectorMultivariateFunction{x * 0u + 0.125_x});

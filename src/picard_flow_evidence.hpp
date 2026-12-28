@@ -505,6 +505,40 @@ std::optional<std::vector<PicardRaw<Model>>> picard_defect_magnitudes(
     return magnitudes;
 }
 
+//! \brief Assemble common radius arithmetic from certified point and state ranges.
+//! \details Both callers below construct the point range on the actual chart.
+//! The state rectangle must enclose the values whose distance to the point
+//! is being propagated.
+template<class Model>
+std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> assemble_picard_radius_kernel(
+    const ValidatedVectorMultivariateFunction& field,
+    const TypedPicardUpdateEvidence<Model>& update,
+    const ExactBoxType& tube, const typename Model::RangeType& solution_box,
+    const typename Model::RangeType& point_range,
+    const PicardRaw<Model>& H,
+    const typename Model::RangeType* native_parameters = nullptr) {
+    using Raw = PicardRaw<Model>;
+    const auto precision = update.previous.precision();
+    const SizeType n = update.previous.result_size();
+    const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
+        precision, native_parameters);
+    if (!jacobian) return std::nullopt;
+    auto defects = picard_defect_magnitudes(update.defect, tube, precision);
+    if (!defects) return std::nullopt;
+    TypedPicardRadiusKernel<Raw> kernel{H, {}, std::move(*defects)};
+    kernel.derivatives.reserve(n*n);
+    for (SizeType i = 0u; i != n; ++i) {
+        for (SizeType j = 0u; j != n; ++j) {
+            const auto derivative_bound = mag((*jacobian)[i].gradient()[j]).raw();
+            if (derivative_bound.precision() != precision)
+                throw std::logic_error("Native Picard Jacobian changed precision");
+            if (!is_finite(derivative_bound)) return std::nullopt;
+            kernel.derivatives.push_back(derivative_bound);
+        }
+    }
+    return kernel;
+}
+
 //! \brief Prepare the fixed defect and state-Jacobian bounds for one observation.
 template<class Model>
 std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> prepare_picard_radius_kernel(
@@ -535,23 +569,90 @@ std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> prepare_picard_radius_k
         return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
     }();
     ARIADNE_PRECONDITION(point_range.dimension() == n);
-    const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
-        precision, native_parameters);
-    if (!jacobian) return std::nullopt;
-    auto defects = picard_defect_magnitudes(update.defect, tube, precision);
-    if (!defects) return std::nullopt;
-    TypedPicardRadiusKernel<Raw> kernel{H, {}, std::move(*defects)};
-    kernel.derivatives.reserve(n*n);
-    for (SizeType i = 0u; i != n; ++i) {
-        for (SizeType j = 0u; j != n; ++j) {
-            const auto derivative_bound = mag((*jacobian)[i].gradient()[j]).raw();
-            if (derivative_bound.precision() != precision)
-                throw std::logic_error("Native Picard Jacobian changed precision");
-            if (!is_finite(derivative_bound)) return std::nullopt;
-            kernel.derivatives.push_back(derivative_bound);
+    return assemble_picard_radius_kernel(field, update, tube, solution_box, point_range, H, native_parameters);
+}
+
+//! \brief A fixed-centre integral image kernel restricted to its certified input cap.
+//! \details Unlike solution-error propagation, this must cover EVERY input
+//! function in the tube of the capped radius. A successful application
+//! encloses the integral image about the target of the supplied defect.
+//! It is not a claim about the coefficients or radius chosen by a fresh
+//! swept composition, and is not by itself a solution-existence proof.
+template<class Raw>
+class TypedPicardBoundedImageReplay {
+    TypedPicardRadiusKernel<Raw> _kernel;
+    std::vector<Raw> _cap;
+
+  public:
+    TypedPicardBoundedImageReplay(TypedPicardRadiusKernel<Raw> kernel, std::vector<Raw> cap)
+        : _kernel(std::move(kernel)), _cap(std::move(cap)) {}
+
+    std::optional<std::vector<Raw>> apply(const std::vector<Raw>& radii) const {
+        if (radii.size() != _cap.size())
+            throw std::invalid_argument("Incompatible Picard image replay dimension");
+        const auto precision = _kernel.duration.precision();
+        const Raw zero(0u, precision);
+        for (SizeType i = 0u; i != radii.size(); ++i) {
+            if (radii[i].precision() != precision)
+                throw std::invalid_argument("Incompatible Picard image replay precision");
+            if (!is_finite(radii[i]) || radii[i] < zero || radii[i] > _cap[i])
+                return std::nullopt;
         }
+        return _kernel.apply(radii);
     }
-    return kernel;
+};
+
+//! \brief Experimental remainder-only image preparation on the complete native chart.
+//! \details The supplied evidence must be a validated integral defect relative
+//! to the chosen target, with integration anchored at the time-chart midpoint.
+//! The field must be continuously differentiable in the state on the capped
+//! rectangle. Bound the fixed point once and inflate by the input cap before
+//! preparing the common Jacobian and defect kernel. No reuse across charts,
+//! fields, point polynomials, targets or caps. Keep the existing primary
+//! swept recurrence until this alternative's quality and cost are qualified.
+template<class Model>
+std::optional<TypedPicardBoundedImageReplay<PicardRaw<Model>>> prepare_picard_bounded_image_replay(
+    const ValidatedVectorMultivariateFunction& field,
+    const TypedPicardUpdateEvidence<Model>& update,
+    const PicardRaw<Model>& H, const std::vector<PicardRaw<Model>>& cap) {
+    using Raw = PicardRaw<Model>;
+    using RangeBox = typename Model::RangeType;
+    using RangeInterval = typename RangeBox::IntervalType;
+    const auto precision = update.previous.precision();
+    const auto& tube = update.previous.domain();
+    const SizeType n = update.previous.result_size();
+    const Raw zero(0u, precision);
+    if (update.defect.precision() != precision || H.precision() != precision ||
+        !definitely(update.defect.domain() == tube) || cap.size() != n ||
+        update.defect.result_size() != n || field.result_size() != n || tube.dimension() <= n ||
+        (field.argument_size() != tube.dimension() && field.argument_size() != tube.dimension() - 1u))
+        throw std::invalid_argument("Incompatible Picard image replay operands");
+    if (n == 0u || !is_finite(H) || !(H > zero)) return std::nullopt;
+    // The complete wide chart includes both directions from the integration
+    // anchor. A duration shorter than its exact half-width is not evidence.
+    const auto time_width = Dyadic(tube[n].upper_bound()) - Dyadic(tube[n].lower_bound());
+    if (Dyadic(H) < hlf(time_width)) return std::nullopt;
+    for (SizeType i = 0u; i != n; ++i) {
+        if (cap[i].precision() != precision || update.previous.model(i).precision() != precision)
+            throw std::invalid_argument("Incompatible Picard image replay cap precision");
+        if (!is_finite(cap[i]) || cap[i] < zero ||
+            !(update.previous.model(i).error().raw() == zero))
+            return std::nullopt;
+    }
+    const RangeBox point_range = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
+        return RangeBox(update.previous.range(tube, BoundingMethod::Bernstein, 0u));
+    }();
+    if (point_range.dimension() != n) return std::nullopt;
+    RangeBox capped_range(point_range);
+    for (SizeType i = 0u; i != n; ++i) {
+        if (!picard_observation_interval_valid(point_range[i], precision)) return std::nullopt;
+        capped_range[i] = point_range[i] + RangeInterval(-cap[i], cap[i]);
+        if (!picard_observation_interval_valid(capped_range[i], precision)) return std::nullopt;
+    }
+    auto kernel = assemble_picard_radius_kernel(field, update, tube, capped_range, point_range, H);
+    if (!kernel) return std::nullopt;
+    return TypedPicardBoundedImageReplay<Raw>(std::move(*kernel), cap);
 }
 
 //! \brief Refresh a successfully prepared kernel within the SAME observation.
