@@ -1380,10 +1380,10 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // Independently cloned solvers must preserve proposal, proof and
         // completion for both bounded and unlimited native refinement.
         for (const Nat refinements : {Nat(1u), Nat(0u)}) {
-            auto solver = make_solver(1.0, refinements);
-            NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
-            std::unique_ptr<GradedTaylorPicardIntegrator> cloned(solver.clone());
-            const auto baseline = solver.step(fixed);
+            auto refinement_solver = make_solver(1.0, refinements);
+            NumericalProducerTestAccess::enable(refinement_solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            std::unique_ptr<GradedTaylorPicardIntegrator> cloned(refinement_solver.clone());
+            const auto baseline = refinement_solver.step(fixed);
             const auto observed = cloned->step(fixed);
             ARIADNE_TESTING_EXPECT_EQUAL(baseline.time_step(), requested);
             ARIADNE_TESTING_EXPECT_EQUAL(observed.time_step(), baseline.time_step());
