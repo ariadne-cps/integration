@@ -484,13 +484,14 @@ struct TypedPicardRadiusKernel {
 //! \brief Bound the integral defect independently of the point Jacobian.
 template<class Model>
 std::optional<std::vector<PicardRaw<Model>>> picard_defect_magnitudes(
-    const Model& defect, const ExactBoxType& tube, typename Model::PrecisionType precision) {
+    const Model& defect, const ExactBoxType& tube, typename Model::PrecisionType precision,
+    BoundingMethod method = BoundingMethod::Bernstein) {
     using Raw = PicardRaw<Model>;
     if (defect.precision() != precision)
         throw std::invalid_argument("Incompatible native Picard defect precision");
     const auto defects = [&]() {
         AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
-        return defect.range(tube, BoundingMethod::Bernstein, 0u);
+        return defect.range(tube, method, 0u);
     }();
     std::vector<Raw> magnitudes;
     magnitudes.reserve(defect.result_size());
@@ -516,14 +517,15 @@ std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> assemble_picard_radius_
     const ExactBoxType& tube, const typename Model::RangeType& solution_box,
     const typename Model::RangeType& point_range,
     const PicardRaw<Model>& H,
-    const typename Model::RangeType* native_parameters = nullptr) {
+    const typename Model::RangeType* native_parameters = nullptr,
+    BoundingMethod defect_method = BoundingMethod::Bernstein) {
     using Raw = PicardRaw<Model>;
     const auto precision = update.previous.precision();
     const SizeType n = update.previous.result_size();
     const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
         precision, native_parameters);
     if (!jacobian) return std::nullopt;
-    auto defects = picard_defect_magnitudes(update.defect, tube, precision);
+    auto defects = picard_defect_magnitudes(update.defect, tube, precision, defect_method);
     if (!defects) return std::nullopt;
     TypedPicardRadiusKernel<Raw> kernel{H, {}, std::move(*defects)};
     kernel.derivatives.reserve(n*n);
@@ -603,7 +605,11 @@ class TypedPicardBoundedImageReplay {
 };
 
 //! \brief Experimental remainder-only image preparation on the complete native chart.
-//! \details The supplied evidence must be a validated integral defect relative
+//! \details The defect bounding method is independent of the recurrence and
+//! radius arithmetic. The existing Bernstein default is retained; the
+//! experimental comparison can select Native without changing the point
+//! range, Jacobian or production certification policy.
+//! The supplied evidence must be a validated integral defect relative
 //! to the chosen target, with integration anchored at the time-chart midpoint.
 //! The field must be continuously differentiable in the state on the capped
 //! rectangle. Bound the fixed point once and inflate by the input cap before
@@ -614,7 +620,8 @@ template<class Model>
 std::optional<TypedPicardBoundedImageReplay<PicardRaw<Model>>> prepare_picard_bounded_image_replay(
     const ValidatedVectorMultivariateFunction& field,
     const TypedPicardUpdateEvidence<Model>& update,
-    const PicardRaw<Model>& H, const std::vector<PicardRaw<Model>>& cap) {
+    const PicardRaw<Model>& H, const std::vector<PicardRaw<Model>>& cap,
+    BoundingMethod defect_method = BoundingMethod::Bernstein) {
     using Raw = PicardRaw<Model>;
     using RangeBox = typename Model::RangeType;
     using RangeInterval = typename RangeBox::IntervalType;
@@ -650,7 +657,8 @@ std::optional<TypedPicardBoundedImageReplay<PicardRaw<Model>>> prepare_picard_bo
         capped_range[i] = point_range[i] + RangeInterval(-cap[i], cap[i]);
         if (!picard_observation_interval_valid(capped_range[i], precision)) return std::nullopt;
     }
-    auto kernel = assemble_picard_radius_kernel(field, update, tube, capped_range, point_range, H);
+    auto kernel = assemble_picard_radius_kernel<Model>(field, update, tube, capped_range, point_range, H,
+        nullptr, defect_method);
     if (!kernel) return std::nullopt;
     return TypedPicardBoundedImageReplay<Raw>(std::move(*kernel), cap);
 }
