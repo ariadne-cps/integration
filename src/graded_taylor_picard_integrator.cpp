@@ -410,18 +410,30 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     const auto supplied_seed = picard_supplied_seed<Model>(chart, precision);
     const RangeBox seed = supplied_seed ? *supplied_seed : RangeBox(UpperBoxType(chart.initial), precision);
     FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
-    const auto update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
+    const auto update = [&](const char* field_phase, const char* model_phase, SizeType iteration,
+                            bool check_fixed_image = false) {
         AffineProfileTimer recurrence_timer(AffineProfileStage::SeriesRecurrence);
         auto fphi = compose(field, join(phi, ta));
         if (field_phase != nullptr)
             graded_picard_diagnostic(diagnostics, field_phase, iteration, fphi);
-        phi = antiderivative(fphi, n) + phi0;
+        auto next = antiderivative(fphi, n) + phi0;
+        // Test the full native tube before releasing the input, without a
+        // point-model copy or a separate allocation of component radii.
+        const bool stationary = check_fixed_image &&
+            IntegrationDetail::same_picard_model(native_picard_model<Model>(phi), native_picard_model<Model>(next));
+        phi = std::move(next);
         graded_picard_diagnostic(diagnostics, model_phase, iteration, phi);
+        return stationary;
     };
     if (diagnostics)
         graded_picard_diagnostic(true, "initial_fphi", 0u, compose(field, join(phi0, ta)));
-    for (DegreeType k = 0u; k != solver.order(); ++k)
-        update(nullptr, "picard", SizeType(k) + 1u);
+    for (DegreeType k = 0u; k != solver.order(); ++k) {
+        // Remaining configured iterations would apply the same operator
+        // to an exactly identical tube. Still execute the mandatory
+        // validation update below, and retain every diagnostic observation.
+        const bool check_fixed_image = !diagnostics && k + 1u < solver.order();
+        if (update(nullptr, "picard", SizeType(k) + 1u, check_fixed_image)) break;
+    }
 
     auto point = series_point_reference(native_picard_model<Model>(phi));
     std::vector<IntegrationDetail::PicardRaw<Model>> trial_radii;
