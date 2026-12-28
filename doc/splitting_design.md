@@ -5396,3 +5396,23 @@ Remove direct production Logging use without replacing it by another logger. Pre
 ### 2026-12-28 — Remove direct production logging
 
 Remove all identified production Logging macros and includes, including the diagnostic-only GradedTaylorPicard switch, DP downcast, coefficient counting and extra common-path composition. Preserve the ordinary recurrence, exact fixed-image shortcuts, stopping counters, structured profiles, proof evidence and exception messages. Update diagnostic-specific tests to retain analytic inclusion, clone equivalence, and exact stationary recurrence checks with bounded/unlimited refinement and multiple configured orders; retain DP/MP coverage. The temporary muted benchmark and all dependency pins remain unchanged. Logging remains a transitive dependency through Tree/Threading and a benchmark dependency. No Function changes, no G4 activation. Qualification pending CI; performance measured locally by maintainer only.
+
+
+### 2026-12-28 — Muted Logging measurement and temporary harness retirement
+
+The maintainer supplied old.csv and new.csv from the frozen DP53 graded Picard harness (OLD e15e4638807a3e42d956b0033fe216dc4671d8a1, NEW corrected L2 tip 671d8ff5d64e0f331d944a57c6ce6d07c694552e). Integration gitlinks, benchmark source and helper blobs match. Effective local checkout/compiler/binary hashes were not supplied with the CSVs, so this is not independent verification of the full runtime provenance. Both files contain eight complete configurations, nine samples of 128 steps each per configuration, and all reported medians recompute exactly. All 208 snapshot records (40 domain, 24 error, 144 coefficient) are identical, including the two snapshots per case before and after timing. This is equality of serialized model evidence, not a proof of bitwise identity for all internal data or soundness over arbitrary workloads.
+
+| Field | Path | Order | OLD median us | NEW median us | Time reduction |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Constant | legacy DP | 4 | 98.736648 | 87.877930 | 11.00% |
+| Constant | common DP | 4 | 77.790039 | 77.391922 | 0.51% |
+| Constant | legacy DP | 8 | 131.178383 | 121.950523 | 7.03% |
+| Constant | common DP | 8 | 80.197914 | 78.614258 | 1.97% |
+| Linear | legacy DP | 4 | 133.639000 | 124.704422 | 6.69% |
+| Linear | common DP | 4 | 146.051437 | 144.228187 | 1.25% |
+| Linear | legacy DP | 8 | 210.010094 | 192.332359 | 8.42% |
+| Linear | common DP | 8 | 256.581375 | 248.511719 | 3.15% |
+
+Median of the four case-level time reductions: legacy 7.73%, common 1.61% (unweighted, not an aggregate workload speedup). NEW medians are lower in all eight cases. All nine NEW samples are below all nine OLD samples for three legacy cases (constant order 8, linear orders 4 and 8) and common linear order 8. Constant legacy order 4 shows marked warm-up drift; using only the final six samples as a sensitivity check still gives 10.32% reduction. The analogous last-six common reductions are -0.09%, 0.72%, 1.14%, 2.06% (constant 4, constant 8, linear 4, linear 8). Do not interpret the smallest common-path differences as established speedups; the single sequential OLD/NEW comparison is not randomized and cannot exclude system drift. Results support keeping the production cleanup; no universal or MP speedup claimed. CSV SHA-256: OLD 350a27ad140b27ce80a9da960394fc65633af3d58a7ef9a7ab705097e903fc48; NEW ad97226c11c356e586ac7b41a4029c78c61a6dc70c43190b34b9edbdc63b0244.
+
+Retire only the temporary benchmark source and its CMake registration, preserving the original frozen harness in Git history, all regular benchmarks, structured profiles, numerical tests, dependency pins and workflows. L4 measurement complete; L5 publication and CI qualification separate. No Function change or G4 resumption; Logging remains transitive through Tree/Threading. 
