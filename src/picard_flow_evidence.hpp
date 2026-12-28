@@ -481,6 +481,30 @@ struct TypedPicardRadiusKernel {
     }
 };
 
+//! \brief Bound the integral defect independently of the point Jacobian.
+template<class Model>
+std::optional<std::vector<PicardRaw<Model>>> picard_defect_magnitudes(
+    const Model& defect, const ExactBoxType& tube, typename Model::PrecisionType precision) {
+    using Raw = PicardRaw<Model>;
+    if (defect.precision() != precision)
+        throw std::invalid_argument("Incompatible native Picard defect precision");
+    const auto defects = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
+        return defect.range(tube, BoundingMethod::Bernstein, 0u);
+    }();
+    std::vector<Raw> magnitudes;
+    magnitudes.reserve(defect.result_size());
+    for (SizeType i = 0u; i != defect.result_size(); ++i) {
+        if (!picard_observation_interval_valid(defects[i], precision)) return std::nullopt;
+        const auto bound = mag(defects[i]).raw();
+        if (bound.precision() != precision)
+            throw std::logic_error("Native Picard defect changed precision");
+        if (!is_finite(bound)) return std::nullopt;
+        magnitudes.push_back(bound);
+    }
+    return magnitudes;
+}
+
 //! \brief Prepare the fixed defect and state-Jacobian bounds for one observation.
 template<class Model>
 std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> prepare_picard_radius_kernel(
@@ -514,13 +538,10 @@ std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> prepare_picard_radius_k
     const auto jacobian = picard_tube_differential<Model>(field, tube, solution_box, point_range,
         precision, native_parameters);
     if (!jacobian) return std::nullopt;
-    const auto defects = [&]() {
-        AffineProfileTimer range_timer(AffineProfileStage::PicardDefectRange);
-        return update.defect.range(tube, BoundingMethod::Bernstein, 0u);
-    }();
-    TypedPicardRadiusKernel<Raw> kernel{H, {}, {}};
+    auto defects = picard_defect_magnitudes(update.defect, tube, precision);
+    if (!defects) return std::nullopt;
+    TypedPicardRadiusKernel<Raw> kernel{H, {}, std::move(*defects)};
     kernel.derivatives.reserve(n*n);
-    kernel.defects.reserve(n);
     for (SizeType i = 0u; i != n; ++i) {
         for (SizeType j = 0u; j != n; ++j) {
             const auto derivative_bound = mag((*jacobian)[i].gradient()[j]).raw();
@@ -529,14 +550,42 @@ std::optional<TypedPicardRadiusKernel<PicardRaw<Model>>> prepare_picard_radius_k
             if (!is_finite(derivative_bound)) return std::nullopt;
             kernel.derivatives.push_back(derivative_bound);
         }
-        if (!valid_interval(defects[i])) return std::nullopt;
-        const auto defect_bound = mag(defects[i]).raw();
-        if (defect_bound.precision() != precision)
-            throw std::logic_error("Native Picard defect changed precision");
-        if (!is_finite(defect_bound)) return std::nullopt;
-        kernel.defects.push_back(defect_bound);
     }
     return kernel;
+}
+
+//! \brief Refresh a successfully prepared kernel within the SAME observation.
+//! \details The previous kernel must have been constructed for previous with
+//! this field, tube, solution box, duration and native parameter evidence.
+//! Exact point equality permits reusing the state-Jacobian magnitudes even
+//! when the integral defect changes. Never carry a kernel to another leaf.
+template<class Model>
+bool refresh_picard_radius_kernel(
+    TypedPicardRadiusKernel<PicardRaw<Model>>& kernel,
+    const ValidatedVectorMultivariateFunction& field,
+    const TypedPicardUpdateEvidence<Model>& previous,
+    const TypedPicardUpdateEvidence<Model>& update,
+    const ExactBoxType& tube, const typename Model::RangeType& solution_box,
+    const PicardRaw<Model>& H,
+    const typename Model::RangeType* native_parameters = nullptr) {
+    const auto precision = update.previous.precision();
+    const SizeType n = update.previous.result_size();
+    if (same_picard_model(previous.previous, update.previous) &&
+        H.precision() == precision && kernel.duration.precision() == precision &&
+        definitely(kernel.duration == H) && kernel.derivatives.size() == n*n &&
+        kernel.defects.size() == n) {
+        if (update.defect.precision() != precision || update.defect.result_size() != n)
+            throw std::invalid_argument("Incompatible native Picard refreshed defect");
+        if (same_picard_model(previous.defect, update.defect)) return true;
+        auto defects = picard_defect_magnitudes(update.defect, tube, precision);
+        if (!defects) return false;
+        kernel.defects = std::move(*defects);
+        return true;
+    }
+    auto replacement = prepare_picard_radius_kernel(field, update, tube, solution_box, H, native_parameters);
+    if (!replacement) return false;
+    kernel = std::move(*replacement);
+    return true;
 }
 
 //! \brief One native Picard integral error propagation on a forward slab.

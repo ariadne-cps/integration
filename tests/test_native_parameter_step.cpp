@@ -7419,6 +7419,53 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(offset_defect_profile.measurements[auxiliary_stage].calls, 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(offset_defect_profile.measurements[construction_stage].calls, 3u);
 
+        // The self-inclusion and first update share the point but not the
+        // defect. The next update changes the point: rebuild its Jacobian.
+        // Compare every retained kernel against independent full preparation
+        // on the same observation, including its upward radius application.
+        const auto& offset_evidence = offset.defects();
+        const auto observation_tube = product(initial, chart.time, chart.parameters);
+        const typename Model::RangeType observation_states(*offset_chart.supplied_bound, precision);
+        const Raw duration(Dyadic(h), precision);
+        const std::vector<Raw> input_radii{Raw(0.125_x, precision)};
+        AffineStepProfile kernel_profile;
+        auto kernel = [&]() {
+            ScopedAffineStepProfile scope(&kernel_profile);
+            return prepare_picard_radius_kernel(field, offset_evidence.inclusion,
+                observation_tube, observation_states, duration);
+        }();
+        ARIADNE_TESTING_REQUIRE(kernel.has_value());
+        const auto* previous_evidence = &offset_evidence.inclusion;
+        for (const auto& update : offset_evidence.updates) {
+            {
+                ScopedAffineStepProfile scope(&kernel_profile);
+                ARIADNE_TESTING_REQUIRE(refresh_picard_radius_kernel(*kernel, field, *previous_evidence,
+                    update, observation_tube, observation_states, duration));
+            }
+            const auto fresh = prepare_picard_radius_kernel(field, update,
+                observation_tube, observation_states, duration);
+            ARIADNE_TESTING_REQUIRE(fresh.has_value());
+            ARIADNE_TESTING_REQUIRE(kernel->derivatives.size() == fresh->derivatives.size());
+            ARIADNE_TESTING_REQUIRE(kernel->defects.size() == fresh->defects.size());
+            for (SizeType j = 0u; j != fresh->derivatives.size(); ++j)
+                ARIADNE_TESTING_PROVE(kernel->derivatives[j] == fresh->derivatives[j]);
+            for (SizeType j = 0u; j != fresh->defects.size(); ++j)
+                ARIADNE_TESTING_PROVE(kernel->defects[j] == fresh->defects[j]);
+            const auto reused_radii = kernel->apply(input_radii);
+            const auto fresh_radii = fresh->apply(input_radii);
+            ARIADNE_TESTING_REQUIRE(reused_radii.has_value() && fresh_radii.has_value());
+            ARIADNE_TESTING_REQUIRE(reused_radii->size() == fresh_radii->size());
+            for (SizeType j = 0u; j != fresh_radii->size(); ++j)
+                ARIADNE_TESTING_PROVE((*reused_radii)[j] == (*fresh_radii)[j]);
+            previous_evidence = &update;
+        }
+        const auto point_range_stage = static_cast<std::size_t>(AffineProfileStage::PicardPointRange);
+        const auto jacobian_stage = static_cast<std::size_t>(AffineProfileStage::PicardJacobian);
+        const auto defect_range_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectRange);
+        ARIADNE_TESTING_EXPECT_EQUAL(kernel_profile.measurements[point_range_stage].calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(kernel_profile.measurements[jacobian_stage].calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(kernel_profile.measurements[defect_range_stage].calls, 3u);
+
         // A positive absolute threshold actually removes a retained term.
         // Test the observed centre equality independently of the zero-threshold run.
         const auto thresholded = generate(field, chart, Raw(0x1p-12_x, precision));

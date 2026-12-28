@@ -654,12 +654,9 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const auto* previous = &defects.inclusion;
     for (SizeType k = 0u; k != candidate.previous().size(); ++k) {
         const auto& update = defects.updates[k];
-        if (!same_picard_model(previous->previous, update.previous) ||
-            !same_picard_model(previous->defect, update.defect)) {
-            kernel = prepare_picard_radius_kernel(candidate.field, update, tube,
-                solution_box, H, native_parameters);
-            if (!kernel) return std::nullopt;
-        }
+        if (!refresh_picard_radius_kernel(*kernel, candidate.field, *previous, update,
+                tube, solution_box, H, native_parameters))
+            return std::nullopt;
         previous = &update;
         auto next = kernel->apply(*errors);
         if (!next) return std::nullopt;
