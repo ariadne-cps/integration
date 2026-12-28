@@ -7277,53 +7277,94 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         // the Jacobian. Compare with the real retained native updates.
         {
             using B = typename Model::ValidatedNumericType;
-            const auto& inclusion = candidate.defects().inclusion;
+            const auto& point = candidate.point();
+            const Sweeper<Raw> defect_sweeper = GradedThresholdSweeper<Raw>(precision, 2u, zero);
+            const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(defect_sweeper));
+            const auto identity = factory.create_projection(point.domain(), range(0u, point.result_size()));
+            const auto suffix = factory.create_projection(point.domain(), picard_argument_suffix(field, chart));
+            const TypedGradedPicardRecurrence<Model> swept_recurrence(field,
+                native_picard_model<Model>(identity), native_picard_model<Model>(suffix),
+                std::vector<Model>{point}, point, defect_sweeper);
+            const auto& swept = swept_recurrence.defects().inclusion;
+            const auto& unswept = candidate.defects().inclusion;
+            ARIADNE_TESTING_PROVE(same_picard_model(swept.previous, unswept.previous));
+            // The order-two primary point has a genuine cubic time tail
+            // in its integral image. The auxiliary policy must retain its
+            // enclosure as a positive remainder rather than dropping it.
+            ARIADNE_TESTING_PROVE(swept.defect.model(0u).error().raw() > zero);
+            for (const auto& term : swept.defect.model(0u).expansion())
+                ARIADNE_TESTING_PROVE(term.index().degree() <= 2u);
             const Raw replay_duration(Dyadic(h), precision);
             const std::vector<Raw> cap{Raw(0.125_x, precision)};
-            for (const auto defect_method : {BoundingMethod::Bernstein, BoundingMethod::Native}) {
-                AffineStepProfile replay_profile;
-                auto replay = [&]() {
-                    ScopedAffineStepProfile scope(&replay_profile);
-                    return prepare_picard_bounded_image_replay(field, inclusion, replay_duration, cap, defect_method);
-                }();
-                ARIADNE_TESTING_REQUIRE(replay.has_value());
-                ARIADNE_TESTING_PROVE(!replay->apply({Raw(0.25_x, precision)}).has_value());
-                ARIADNE_TESTING_PROVE(!prepare_picard_bounded_image_replay(field, inclusion,
-                    Raw(0.015625_x, precision), cap, defect_method).has_value());
-                const auto* input = &candidate.native_trial_radii;
-                for (SizeType k = 0u; k != candidate.native_update_radii.size(); ++k) {
-                    std::optional<std::vector<Raw>> image;
-                    {
+            for (const bool use_swept_defect : {false, true}) {
+                const auto& inclusion = use_swept_defect ? swept : unswept;
+                for (const auto defect_method : {BoundingMethod::Bernstein, BoundingMethod::Native}) {
+                    if (use_swept_defect && defect_method == BoundingMethod::Bernstein) continue;
+                    AffineStepProfile replay_profile;
+                    auto replay = [&]() {
                         ScopedAffineStepProfile scope(&replay_profile);
-                        image = replay->apply(*input);
-                    }
-                    ARIADNE_TESTING_REQUIRE(image.has_value());
-                    ARIADNE_TESTING_EXPECT_EQUAL((*image)[0u].precision(), precision);
-                    // Analytic image for a continuous input P plus a constant
-                    // perturbation of either sign. Test both sides of the
-                    // integration anchor on the complete native chart.
-                    auto enclosed = inclusion.previous;
-                    enclosed.model(0u).set_error(Error<Raw>((*image)[0u]));
-                    const B initial_value(0.1875_x, precision);
-                    for (const B& elapsed : {B(-0.015625_x, precision), B(0.015625_x, precision)}) {
-                        for (const B& perturbation : {B(-(*input)[0u]), B((*input)[0u])}) {
-                            const B expected = initial_value * (B(1u, precision) + elapsed +
-                                sqr(elapsed) / B(2u, precision) +
-                                sqr(elapsed) * elapsed / B(6u, precision)) + perturbation * elapsed;
-                            ARIADNE_TESTING_PROVE(refines(expected, enclosed(Vector<B>{initial_value, elapsed})[0u]));
+                        return prepare_picard_bounded_image_replay(field, inclusion, replay_duration, cap, defect_method);
+                    }();
+                    ARIADNE_TESTING_REQUIRE(replay.has_value());
+                    ARIADNE_TESTING_PROVE(!replay->apply({Raw(0.25_x, precision)}).has_value());
+                    ARIADNE_TESTING_PROVE(!prepare_picard_bounded_image_replay(field, inclusion,
+                        Raw(0.015625_x, precision), cap, defect_method).has_value());
+                    const auto* input = &candidate.native_trial_radii;
+                    for (SizeType k = 0u; k != candidate.native_update_radii.size(); ++k) {
+                        std::optional<std::vector<Raw>> image;
+                        {
+                            ScopedAffineStepProfile scope(&replay_profile);
+                            image = replay->apply(*input);
                         }
+                        ARIADNE_TESTING_REQUIRE(image.has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL((*image)[0u].precision(), precision);
+                        // Analytic image for a continuous input P plus a constant
+                        // perturbation of either sign. Test both sides of the
+                        // integration anchor on the complete native chart.
+                        auto enclosed = inclusion.previous;
+                        enclosed.model(0u).set_error(Error<Raw>((*image)[0u]));
+                        const B initial_value(0.1875_x, precision);
+                        for (const B& elapsed : {B(-0.015625_x, precision), B(0.015625_x, precision)}) {
+                            for (const B& perturbation : {B(-(*input)[0u]), B((*input)[0u])}) {
+                                const B expected = initial_value * (B(1u, precision) + elapsed +
+                                    sqr(elapsed) / B(2u, precision) +
+                                    sqr(elapsed) * elapsed / B(6u, precision)) + perturbation * elapsed;
+                                ARIADNE_TESTING_PROVE(refines(expected, enclosed(Vector<B>{initial_value, elapsed})[0u]));
+                            }
+                        }
+                        ARIADNE_TESTING_NOTE("Picard fixed-centre replay: precision=" << precision
+                            << " update=" << k << " replay=" << (*image)[0u]
+                            << " native=" << candidate.native_update_radii[k][0u]);
+                        input = &candidate.native_update_radii[k];
                     }
-                    ARIADNE_TESTING_NOTE("Picard fixed-centre replay: precision=" << precision
-                        << " update=" << k << " replay=" << (*image)[0u]
-                        << " native=" << candidate.native_update_radii[k][0u]);
-                    input = &candidate.native_update_radii[k];
+                    const auto point_stage = static_cast<std::size_t>(AffineProfileStage::PicardPointRange);
+                    const auto jacobian_stage = static_cast<std::size_t>(AffineProfileStage::PicardJacobian);
+                    const auto defect_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectRange);
+                    ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[point_stage].calls, 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[jacobian_stage].calls, 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[defect_stage].calls, 1u);
                 }
-                const auto point_stage = static_cast<std::size_t>(AffineProfileStage::PicardPointRange);
-                const auto jacobian_stage = static_cast<std::size_t>(AffineProfileStage::PicardJacobian);
-                const auto defect_stage = static_cast<std::size_t>(AffineProfileStage::PicardDefectRange);
-                ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[point_stage].calls, 1u);
-                ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[jacobian_stage].calls, 1u);
-                ARIADNE_TESTING_EXPECT_EQUAL(replay_profile.measurements[defect_stage].calls, 1u);
+            }
+            // An analytic field on a point independent of time exercises
+            // approximation and sweeping together, with an independent
+            // exact integral formula on both sides of the time anchor.
+            const ValidatedVectorMultivariateFunction analytic(EffectiveVectorMultivariateFunction{sin(x)});
+            const auto& fixed = native_picard_model<Model>(identity);
+            const TypedGradedPicardRecurrence<Model> analytic_recurrence(analytic,
+                fixed, native_picard_model<Model>(suffix), std::vector<Model>{fixed}, fixed, defect_sweeper);
+            const auto analytic_replay = prepare_picard_bounded_image_replay(analytic,
+                analytic_recurrence.defects().inclusion, replay_duration, cap, BoundingMethod::Native);
+            ARIADNE_TESTING_REQUIRE(analytic_replay.has_value());
+            const auto analytic_radii = analytic_replay->apply(cap);
+            ARIADNE_TESTING_REQUIRE(analytic_radii.has_value());
+            auto analytic_image = fixed;
+            analytic_image.model(0u).set_error(Error<Raw>((*analytic_radii)[0u]));
+            const B initial_value(0.1875_x, precision);
+            for (const B& elapsed : {B(-0.03125_x, precision), B(0.03125_x, precision)}) {
+                for (const B& perturbation : {B(-cap[0u]), B(cap[0u])}) {
+                    const B expected = initial_value + elapsed * sin(initial_value + perturbation);
+                    ARIADNE_TESTING_PROVE(refines(expected, analytic_image(Vector<B>{initial_value, elapsed})[0u]));
+                }
             }
         }
         // A constant field has an exact stationary integral image, so the

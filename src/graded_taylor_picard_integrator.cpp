@@ -326,19 +326,18 @@ using TaylorPicardLeafEvidence = IntegrationDetail::TypedTaylorPicardLeafEvidenc
 //! ordinary adaptive native entry point. The validation point is selected
 //! after the configured graded iterations; its native radii are a trial
 //! tube, not a proof of existence. All subsequent points remain global.
-//! \brief Validated integral of the fixed point, retaining swept monomials.
-//! \details This auxiliary evaluation does not select coefficients of the
-//! native graded candidate. Its remainder includes its own arithmetic.
+//! \brief Validated integral of the fixed point under the selected auxiliary policy.
+//! \details The default caller retains all monomials. A certified graded
+//! sweeper may instead charge discarded terms to the auxiliary remainder.
+//! Neither policy selects or modifies the retained primary point.
 template<class Model>
 Model graded_picard_point_update(
     const ValidatedVectorMultivariateFunction& field, Model point,
-    Model identity, Model suffix) {
+    Model identity, Model suffix, const Sweeper<IntegrationDetail::PicardRaw<Model>>& defect_sweeper) {
     AffineProfileTimer auxiliary_timer(AffineProfileStage::PicardAuxiliary);
-    using Raw = IntegrationDetail::PicardRaw<Model>;
-    const Sweeper<Raw> unswept = TrivialSweeper<Raw>(point.precision());
-    point.set_properties(unswept);
-    identity.set_properties(unswept);
-    suffix.set_properties(unswept);
+    point.set_properties(defect_sweeper);
+    identity.set_properties(defect_sweeper);
+    suffix.set_properties(defect_sweeper);
     const auto point_field = suffix.result_size() == 0u ? compose(field, point)
         : compose(field, join(point, suffix));
     return antiderivative(point_field, point.result_size()) + identity;
@@ -352,12 +351,13 @@ IntegrationDetail::TypedGradedPicardRecurrence<Model>::defects() const {
     // All copies of one proposal share the original recurrence. Publish
     // only complete evidence; call_once also permits retry after exceptions.
     std::call_once(_once, [&]() {
-        const Sweeper<PicardRaw<Model>> unswept = TrivialSweeper<PicardRaw<Model>>(_point.precision());
-        auto integral = graded_picard_point_update(_field, _previous.front(), _identity, _suffix);
+        const Sweeper<PicardRaw<Model>> defect_sweeper = _defect_sweeper
+            ? *_defect_sweeper : Sweeper<PicardRaw<Model>>(TrivialSweeper<PicardRaw<Model>>(_point.precision()));
+        auto integral = graded_picard_point_update(_field, _previous.front(), _identity, _suffix, defect_sweeper);
         const auto make_defect = [&](const Model& target) {
             AffineProfileTimer timer(AffineProfileStage::PicardDefectConstruction);
             auto reference = target;
-            reference.set_properties(unswept);
+            reference.set_properties(defect_sweeper);
             return integral - reference;
         };
         TypedGradedPicardDefects<Model> result{{_previous.front(), make_defect(_previous.front())}, {}};
@@ -365,7 +365,7 @@ IntegrationDetail::TypedGradedPicardRecurrence<Model>::defects() const {
         bool same_input = true;
         for (SizeType k = 0u; k != _previous.size(); ++k) {
             if (!same_input)
-                integral = graded_picard_point_update(_field, _previous[k], _identity, _suffix);
+                integral = graded_picard_point_update(_field, _previous[k], _identity, _suffix, defect_sweeper);
             const auto& next = k + 1u == _previous.size() ? _point : _previous[k + 1u];
             const bool same_target = same_picard_model(_previous[k], next);
             // The preceding defect targets the current input. Reuse its

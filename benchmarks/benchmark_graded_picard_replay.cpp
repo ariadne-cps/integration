@@ -65,16 +65,17 @@ double median(std::vector<double> timings) {
 }
 
 //! \brief Compare the same retained input tubes, not two adaptive trajectories.
-//! \details Include fresh unswept defect construction in replay preparation.
+//! \details Include fresh defect construction under the selected policy in replay preparation.
 //! Report nonstationary and already exact-fixed cases instead of silently
 //! treating them as opportunities for a changing-radius replay.
 template<class Raw, class Model>
 void compare(const char* label, const char* arithmetic, unsigned bits, typename Raw::PrecisionType precision,
              const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
-             DegreeType graded_order, const Raw& threshold, BoundingMethod defect_method) {
+             DegreeType graded_order, const Raw& threshold, BoundingMethod defect_method, bool sweep_defect) {
+    const char* sweeper_label = sweep_defect ? "graded" : "unswept";
     const char* method_label = defect_method == BoundingMethod::Native ? "native" : "bernstein";
     std::cout << "BEGIN," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
-              << csv_error(threshold) << ',' << method_label << std::endl;
+              << csv_error(threshold) << ',' << method_label << ',' << sweeper_label << std::endl;
     const StepSizeType h(0.03125_x);
     const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), std::nullopt};
     const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, graded_order, threshold);
@@ -94,7 +95,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
     const SizeType updates = candidate.previous().size();
     const auto report_status = [&](const char* status) {
         std::cout << "STATUS," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
-                  << csv_error(threshold) << ',' << updates << ',' << status << ',' << method_label << std::endl;
+                  << csv_error(threshold) << ',' << updates << ',' << status << ',' << method_label << ',' << sweeper_label << std::endl;
     };
     if (updates == 0u || candidate.native_update_radii.size() != updates)
         throw std::logic_error("Missing native graded Picard recurrence");
@@ -143,10 +144,12 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
         return native_picard_model<Model>(image);
     };
     const Raw duration(Dyadic(h), precision);
+    const std::optional<Sweeper<Raw>> auxiliary_sweeper = sweep_defect
+        ? std::optional<Sweeper<Raw>>(sweeper) : std::nullopt;
     const auto prepare = [&]() {
         const TypedGradedPicardRecurrence<Model> recurrence(field,
             native_picard_model<Model>(identity), native_picard_model<Model>(suffix),
-            std::vector<Model>{point}, point);
+            std::vector<Model>{point}, point, auxiliary_sweeper);
         return prepare_picard_bounded_image_replay(field, recurrence.defects().inclusion, duration, cap, defect_method);
     };
     // A separate untimed profiled preparation identifies the inclusive
@@ -166,7 +169,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
         const auto& measurement = preparation_profile.measurements[static_cast<std::size_t>(stage)];
         std::cout << "PROFILE," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
                   << csv_error(threshold) << ',' << method_label << ',' << affine_profile_stage_name(stage) << ','
-                  << measurement.calls << ',' << measurement.seconds * 1e6 << std::endl;
+                  << measurement.calls << ',' << measurement.seconds * 1e6 << ',' << sweeper_label << std::endl;
     }
     for (const auto k : selected) {
         const auto image = native_image(k);
@@ -181,7 +184,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
             std::cout << "QUALITY," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
                       << csv_error(threshold) << ',' << k << ',' << j << ','
                       << csv_error(input_radii(k)[j]) << ',' << csv_error(native[j]) << ','
-                      << csv_error((*bound)[j]) << ',' << csv_error(cap[j]) << ',' << method_label << '\n';
+                      << csv_error((*bound)[j]) << ',' << csv_error(cap[j]) << ',' << method_label << ',' << sweeper_label << '\n';
         }
     }
     std::cout.flush();
@@ -233,13 +236,13 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
               << csv_error(threshold) << ',' << updates << ',' << selected.size() << ','
               << samples << ',' << repetitions << ',' << median(native_times) << ','
               << median(total_times) << ',' << median(first_times) << ',' << median(replay_times) << ','
-              << csv_error(checksum) << ',' << method_label << std::endl;
+              << csv_error(checksum) << ',' << method_label << ',' << sweeper_label << std::endl;
     report_status("compared");
 }
 
 template<class Raw, class Model>
 void campaign(const char* arithmetic, unsigned bits, typename Raw::PrecisionType precision,
-              BoundingMethod defect_method) {
+              BoundingMethod defect_method, bool sweep_defect) {
     const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
     const auto u = EffectiveScalarMultivariateFunction::coordinate(2u, 0u);
     const auto v = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -249,16 +252,16 @@ void campaign(const char* arithmetic, unsigned bits, typename Raw::PrecisionType
         for (const Raw& threshold : {Raw(0u, precision), Raw(0x1p-40_x, precision)}) {
             compare<Raw, Model>("constant", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{x * 0u + 0.125_x}),
-                scalar, graded_order, threshold, defect_method);
+                scalar, graded_order, threshold, defect_method, sweep_defect);
             compare<Raw, Model>("linear", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{x}),
-                scalar, graded_order, threshold, defect_method);
+                scalar, graded_order, threshold, defect_method, sweep_defect);
             compare<Raw, Model>("coupled-polynomial", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{sqr(u), u + v}),
-                coupled, graded_order, threshold, defect_method);
+                coupled, graded_order, threshold, defect_method, sweep_defect);
             compare<Raw, Model>("analytic", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{sin(x)}),
-                scalar, graded_order, threshold, defect_method);
+                scalar, graded_order, threshold, defect_method, sweep_defect);
         }
     }
 }
@@ -266,23 +269,26 @@ void campaign(const char* arithmetic, unsigned bits, typename Raw::PrecisionType
 } // namespace
 
 int main(int argc, char** argv) {
-    const std::string_view mode = argc == 2 ? std::string_view(argv[1]) : std::string_view("--native");
-    if (argc > 2 || (mode != "--native" && mode != "--bernstein" && mode != "--both")) {
-        std::cerr << "Usage: benchmark_graded_picard_replay [--native|--bernstein|--both]\n";
+    const std::string_view mode = argc >= 2 ? std::string_view(argv[1]) : std::string_view("--native");
+    const std::string_view policy = argc >= 3 ? std::string_view(argv[2]) : std::string_view("--swept");
+    if (argc > 3 || (mode != "--native" && mode != "--bernstein" && mode != "--both") ||
+        (policy != "--swept" && policy != "--unswept")) {
+        std::cerr << "Usage: benchmark_graded_picard_replay [--native|--bernstein|--both] [--swept|--unswept]\n";
         return 2;
     }
     std::cout << std::setprecision(17)
-              << "# BEGIN,case,arithmetic,bits,order,threshold,defect_bounding\n"
-              << "# STATUS,case,arithmetic,bits,order,threshold,retained_updates,status,defect_bounding\n"
-              << "# QUALITY,case,arithmetic,bits,order,threshold,update,component,input_radius,native_radius,replay_radius,cap,defect_bounding\n"
-              << "# PROFILE,case,arithmetic,bits,order,threshold,defect_bounding,stage,calls,us\n"
+              << "# BEGIN,case,arithmetic,bits,order,threshold,defect_bounding,defect_sweeper\n"
+              << "# STATUS,case,arithmetic,bits,order,threshold,retained_updates,status,defect_bounding,defect_sweeper\n"
+              << "# QUALITY,case,arithmetic,bits,order,threshold,update,component,input_radius,native_radius,replay_radius,cap,defect_bounding,defect_sweeper\n"
+              << "# PROFILE,case,arithmetic,bits,order,threshold,defect_bounding,stage,calls,us,defect_sweeper\n"
               << "# TIMING,case,arithmetic,bits,order,threshold,retained_updates,compared_updates,samples,repetitions,"
-                 "native_batch_us,replay_with_preparation_batch_us,prepare_plus_first_us,replay_only_batch_us,checksum,defect_bounding\n"
+                 "native_batch_us,replay_with_preparation_batch_us,prepare_plus_first_us,replay_only_batch_us,checksum,defect_bounding,defect_sweeper\n"
               << std::flush;
-    const auto run = [](BoundingMethod defect_method) {
-        campaign<FloatDP, ValidatedVectorMultivariateTaylorFunctionModelDP>("DP", 53u, dp, defect_method);
-        campaign<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>("MP", 53u, MultiplePrecision(53_bits), defect_method);
-        campaign<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>("MP", 128u, MultiplePrecision(128_bits), defect_method);
+    const auto run = [policy](BoundingMethod defect_method) {
+        const bool sweep_defect = policy == "--swept";
+        campaign<FloatDP, ValidatedVectorMultivariateTaylorFunctionModelDP>("DP", 53u, dp, defect_method, sweep_defect);
+        campaign<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>("MP", 53u, MultiplePrecision(53_bits), defect_method, sweep_defect);
+        campaign<FloatMP, ValidatedVectorMultivariateTaylorFunctionModelMP>("MP", 128u, MultiplePrecision(128_bits), defect_method, sweep_defect);
     };
     if (mode != "--bernstein") run(BoundingMethod::Native);
     if (mode != "--native") run(BoundingMethod::Bernstein);

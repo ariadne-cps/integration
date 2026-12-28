@@ -244,14 +244,24 @@ class TypedGradedPicardRecurrence {
     const Model _suffix;
     const std::vector<Model> _previous;
     const Model _point;
+    const std::optional<Sweeper<PicardRaw<Model>>> _defect_sweeper;
     mutable std::once_flag _once;
     mutable std::optional<TypedGradedPicardDefects<Model>> _defects;
 
   public:
+    //! \brief Retain exact point models; optionally select a certified auxiliary sweeper.
+    //! \details The default preserves the unswept production defect. The
+    //! experimental policy affects only the auxiliary enclosure, never the
+    //! retained points or the primary recurrence.
     TypedGradedPicardRecurrence(const ValidatedVectorMultivariateFunction& field,
-        Model identity, Model suffix, std::vector<Model> previous, Model point)
+        Model identity, Model suffix, std::vector<Model> previous, Model point,
+        std::optional<Sweeper<PicardRaw<Model>>> defect_sweeper = std::nullopt)
         : _field(field), _identity(std::move(identity)), _suffix(std::move(suffix)),
-          _previous(std::move(previous)), _point(std::move(point)) {}
+          _previous(std::move(previous)), _point(std::move(point)),
+          _defect_sweeper(std::move(defect_sweeper)) {
+        if (_defect_sweeper && _defect_sweeper->precision() != _point.precision())
+            throw std::invalid_argument("Incompatible graded Picard defect sweeper precision");
+    }
     const std::vector<Model>& previous() const { return _previous; }
     const Model& point() const { return _point; }
     const TypedGradedPicardDefects<Model>& defects() const;
