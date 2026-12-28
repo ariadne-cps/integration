@@ -344,6 +344,41 @@ class TestInclusionIntegrator : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Retain input-approximation provenance before adding Taylor errors.
+    //! \brief A rounded coordinate lift must not invalidate an already certified reach chart.
+    Void test_reach_composition_boundary() {
+        using X = FloatDPBounds;
+        const auto u = EffectiveFormula::coordinate(1u);
+        const EffectiveVectorMultivariateFunction field =
+            EffectiveVectorMultivariateFormulaFunction(2u, Vector<EffectiveFormula>{u});
+        const BoxDomainType inputs{{-0.125_x, 0.125_x}};
+        const BoxDomainType domain{{-0x1.0000000000001p-3_x, 0x1.0000000000001p-3_x}};
+        const UpperBoxType bound{{-1, 1}};
+        TaylorSeriesIntegrator base(step_maximum_error = 1e-6, order = 8);
+        InclusionIntegratorFactory factory(base);
+        const auto initial = base.function_factory().create_identity(domain);
+        const auto image = cast_exact_box(UpperBoxType(initial.range()));
+        const TimeStepType start(0u);
+        const StepSizeType h(0.03125_x);
+        const auto method = factory.create(field, inputs, InputApproximation(ZeroApproximation()));
+        const auto reaches = method.reach(image, initial, bound, start, h);
+        ARIADNE_TESTING_REQUIRE(reaches.size() == 1u);
+        const auto endpoint = method.evolve(reaches[0u], h);
+        ARIADNE_TESTING_EXPECT_EQUAL(endpoint.domain(), domain);
+        for (const auto& boundary : {domain[0u].lower_bound(), domain[0u].upper_bound()}) {
+            const Vector<X> point{X(boundary, dp)};
+            const X centre(boundary, dp);
+            const X radius = X(h, dp) * X(0.125_x, dp);
+            const X value = endpoint(point)[0u];
+            ARIADNE_TESTING_PROVE(refines(centre - radius, value));
+            ARIADNE_TESTING_PROVE(refines(centre + radius, value));
+        }
+        // A genuine state image outside the local flow chart is still rejected.
+        auto shifted = initial;
+        shifted[0u] = shifted.get(0u) + X(0.25_x, dp);
+        ARIADNE_TESTING_EXPECT_THROWS(DomainException,
+            method.reach(image, shifted, bound, start, h));
+    }
+
     Void test_separated_local_approximation() {
         using X = FloatDPBounds;
         using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
@@ -477,6 +512,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_approximation_metadata);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_approximation_type_dispatch);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_numeric_helpers);
+    ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_reach_composition_boundary);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_separated_local_approximation);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_constant_dimensions_and_values);
     ARIADNE_TESTING_ADD_TEST(TestInclusionIntegrator, test_error_dimension_contracts);

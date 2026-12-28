@@ -328,10 +328,16 @@ class TestValidatedStepIntegrator : public Ariadne::Testing::ContextFixture {
         const IntegratorInterface& adapter = native;
         const auto first = adapter.step(ValidatedIntegrationRequest(field, initial, suggest(maximum), origin));
         ARIADNE_TESTING_REQUIRE(first.has_evolve_model() && first.has_reach_models());
+        // The first local flow is not valid on its own translated endpoint.
+        ARIADNE_TESTING_EXPECT_THROWS(DomainException,
+            compose_validated_flow_step(first, first.evolve_model()));
+        const auto next_domain = cast_exact_box(UpperBoxType(first.evolve_model().range()));
+        const auto local = adapter.step(ValidatedIntegrationRequest(
+            field, next_domain, suggest(maximum), first.final_time()));
         FlowCompositionProfile profile;
         {
             const ScopedFlowCompositionProfile scope(&profile);
-            const auto second = compose_validated_flow_step(first, first.evolve_model());
+            const auto second = compose_validated_flow_step(local, first.evolve_model());
             ARIADNE_TESTING_PROVE(second.time_step() == first.time_step());
         }
         ARIADNE_TESTING_PROVE(profile.reach.calls > 0u);

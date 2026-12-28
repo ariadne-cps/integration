@@ -532,9 +532,14 @@ ValidatedVectorMultivariateFunctionPatch InclusionIntegratorImpl<A>::build_reach
     // Evolve function is e(x,a) at s; flow is phi(x,h,b)
     // Want (x,t,a,b):->phi(e(x,a),t-s,b))
 
-    auto swp = dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP &>(Phi.reference()).properties();
+    using Native = ValidatedVectorMultivariateTaylorFunctionModelDP;
+    const auto& flow = dynamic_cast<const Native&>(Phi.reference());
+    auto swp = flow.properties();
 
     SizeType n = evolve_function.result_size();
+    if (evolve_function.argument_size() < n || Phi.result_size() != n || Phi.argument_size() < n + 1u) {
+        throw std::invalid_argument("Incompatible structured inclusion reach chart");
+    }
 
     SizeType a = evolve_function.argument_size() - n;
     SizeType b = Phi.argument_size() - (n + 1);
@@ -544,15 +549,39 @@ ValidatedVectorMultivariateFunctionPatch InclusionIntegratorImpl<A>::build_reach
     BoxDomainType PB = Phi.domain()[range(n + 1, n + 1 + b)];
 
     auto Tau = IntervalDomainType(t, new_t);
+    // Certify the actual lifted arguments before constructing their rounded
+    // Taylor representations. The state image is the original carried map's
+    // certified range; time and fresh inputs are exact independent axes.
+    // Rechecking the rounded representations would reject valid boundary
+    // fibres when a projection or rescaling introduces an outward error.
+    const auto state_image = cast_exact_box(UpperBoxType(evolve_function.range()));
+    const BoxDomainType flow_state(Phi.domain()[range(0u, n)]);
+    if (!definitely(subset(state_image, flow_state)) ||
+        !definitely(subset(Tau, Phi.domain()[n]))) {
+        throw DomainException("Structured inclusion reach arguments outside the certified local flow domain");
+    }
     BoxDomainType XTP = product(X, Tau, PA, PB);
     ValidatedVectorMultivariateTaylorFunctionModelDP xf(ValidatedVectorMultivariateTaylorFunctionModelDP::projection(XTP, range(0, n), swp));
     ValidatedVectorMultivariateTaylorFunctionModelDP tf(ValidatedScalarMultivariateTaylorFunctionModelDP::coordinate(XTP, n, swp));
     ValidatedVectorMultivariateTaylorFunctionModelDP af(ValidatedVectorMultivariateTaylorFunctionModelDP::projection(XTP, range(n + 1, n + 1 + a), swp));
     ValidatedVectorMultivariateTaylorFunctionModelDP bf(ValidatedVectorMultivariateTaylorFunctionModelDP::projection(XTP, range(n + 1 + a, n + 1 + a + b), swp));
 
-    ValidatedVectorMultivariateTaylorFunctionModelDP ef = compose(evolve_function, join(xf, af));
+    // [xf,af] is an exact projection onto the original carried domain:
+    // X and PA were copied from that domain, with their order preserved.
+    // For a same-native patch use the already certified composition rather
+    // than asking Function to prove containment from rounded coordinates.
+    const auto ef = [&]() -> Native {
+        if (const auto* native = dynamic_cast<const Native*>(evolve_function.raw_pointer())) {
+            return unchecked_compose(*native, join(xf, af));
+        }
+        return compose(evolve_function, join(xf, af));
+    }();
 
-    return compose(Phi, join(ef, tf, bf));
+    // The true lifted state image remains inside flow_state by the check
+    // above, including the original carried error. PB is copied from Phi.
+    // Numerical rounding in ef/tf/bf remains in the composed enclosure;
+    // no actual out-of-domain state or time is accepted.
+    return unchecked_compose(flow, join(ef, tf, bf));
 }
 
 template<class A>
