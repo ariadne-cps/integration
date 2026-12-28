@@ -41,7 +41,6 @@ class GradedTaylorPicardIntegrator
     ExactDouble _error_refinement_minimum_improvement_percentage;
     Nat _maximum_error_refinement_iterations;
     DegreeType _order;
-    Bool _diagnostics;
 
   protected:
     std::unique_ptr<IntegrationDetail::NumericalProducer> _numerical_producer() const override;
@@ -69,7 +68,6 @@ class GradedTaylorPicardIntegrator
     //! \brief Limit error-refinement iterations; zero preserves the historical unlimited behaviour.
     Void set_maximum_error_refinement_iterations(Nat n);
     Nat maximum_error_refinement_iterations() const;
-    Void set_diagnostics(Bool diagnostics);
 
     GradedTaylorPicardIntegrator* clone() const override;
     /** @brief Perform the integration operation. */

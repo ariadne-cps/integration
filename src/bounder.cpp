@@ -239,7 +239,6 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
     using Rectangle = Vector<B>;
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
-    LOGGING_SCOPE_CREATE;
     const B time(Dyadic(start), Dyadic(start + duration), precision);
     const B elapsed(Dyadic(0u), Dyadic(duration), precision);
     const Raw zero(0u, precision);
@@ -267,7 +266,6 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
         if (!valid_euler_rectangle(image, precision)) return std::nullopt;
         return image;
     };
-    LOGGING_PRINTLN("Finding contraction");
     auto proposal = formula(initial, initial_radius_padding, initial_velocity_scale);
     if (!proposal) return std::nullopt;
     for (CounterType i = 0; i < expansion_steps; ++i) {
@@ -276,7 +274,6 @@ std::optional<Vector<Bounds<Raw>>> certify_euler_rectangle(
         if (euler_subset(*image, *proposal)) {
             // The interval image is enclosed by the trial tube. Its
             // refinement is also a valid enclosure of the same solution.
-            LOGGING_PRINTLN("Found contraction; refining B");
             auto certified = std::move(*image);
             for (CounterType k = 0; k < refinement_steps; ++k) {
                 record_affine_profile_event(AffineProfileEvent::EulerRefinementAttempts);
@@ -429,7 +426,6 @@ Pair<StepSizeType, Vector<Bounds<Raw>>> compute_adaptive_euler(
     const Vector<Bounds<Raw>>& states, const Vector<Bounds<Raw>>& parameters,
     const StepSizeType& start, const Suggestion<StepSizeType>& hsug, bool timed,
     const Dyadic& tolerance, const Dyadic& minimum_duration, typename Raw::PrecisionType precision) {
-    LOGGING_SCOPE_CREATE;
     using IntegrationDetail::AffineProfileEvent;
     using IntegrationDetail::record_affine_profile_event;
     record_affine_profile_event(AffineProfileEvent::EulerAdaptiveCalls);
@@ -438,12 +434,10 @@ Pair<StepSizeType, Vector<Bounds<Raw>>> compute_adaptive_euler(
     if (h < hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveLipschitzReduced);
     if (!(h > StepSizeType(0u)))
         throw BoundingNotFoundException("Euler Lipschitz cap has no positive certified duration");
-    LOGGING_PRINTLN("min(hlip,h)=" << h);
     StepSizeType hprev = h * 1.5_dy;
     // Keep the historical adaptive proposal/retry sequence unchanged.
     for (;;) {
         if (auto bound = certify_euler_rectangle(field, states, parameters, start, h, timed, precision)) {
-            LOGGING_PRINTLN("Found B=" << *bound << " using h=" << h);
             if (h == hsug.suggestion()) record_affine_profile_event(AffineProfileEvent::EulerAdaptiveRootAccepted);
             return std::make_pair(h, std::move(*bound));
         }
@@ -452,7 +446,6 @@ Pair<StepSizeType, Vector<Bounds<Raw>>> compute_adaptive_euler(
         // The retry ladder is exact dyadic bookkeeping. Rounding through
         // double can move a retry across the configured minimum or change
         // the duration for which the next enclosure is certified.
-        LOGGING_PRINTLN_AT(1, "Reduced h to " << hnew);
         hprev = h;
         h = hnew;
         if (h < minimum_duration)

@@ -455,10 +455,8 @@ Vector<ErrorType> ApproximationErrorProcessor<A, R>::process(const ErrorConstant
 
 template<class A, class R>
 Vector<ErrorType> ApproximationErrorProcessor<A, R>::process(const PositiveFloatDP &h, const UpperBoxType &B) const {
-    LOGGING_SCOPE_CREATE;
     ErrorConstants norms = compute_constants<A>(Ariadne::noise_independent_component(_f, _inputs.size()),
                                                 Ariadne::input_derivatives(_f, _inputs.size()), _inputs, h, B);
-    LOGGING_PRINTLN("norms: " << norms);
     Set<Nat> input_idx;
     for (SizeType i: range(_f.result_size(), _f.result_size() + _inputs.size())) {
         input_idx.insert(static_cast<Nat>(i));
@@ -505,16 +503,13 @@ InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
     if (!(h > StepSizeType(0u))) {
         throw std::invalid_argument("Local inclusion approximation requires a positive duration");
     }
-    LOGGING_SCOPE_CREATE;
 
     TimeStepType new_t = lower_bound(t + h);
 
     Interval<TimeStepType> domt(t, new_t);
 
     auto e = this->input_approximation_errors(h, B);
-    LOGGING_PRINTLN("approximation errors:" << e);
     const auto equation = this->surrogate_equation(domt);
-    LOGGING_PRINTLN("Fw:" << equation.field);
     auto phi = this->_integrator->flow_step(equation.field, domx, domt, equation.parameters, B);
     return InclusionLocalApproximation{std::move(phi), std::move(e), A().is_reach_rigorous()};
 }
@@ -522,7 +517,6 @@ InclusionLocalApproximation InclusionIntegratorImpl<A>::local_approximation(
 template<class A>
 List<ValidatedVectorMultivariateFunctionPatch>
     InclusionIntegratorImpl<A>::reach(const BoxDomainType &domx, const ValidatedVectorMultivariateFunctionPatch &evolve_function, const UpperBoxType &B, const TimeStepType &t, const StepSizeType &h) const {
-    LOGGING_SCOPE_CREATE;
     auto local = this->local_approximation(domx, B, t, h);
     add_errors(local.surrogate_flow, local.input_approximation_errors);
 

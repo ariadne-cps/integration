@@ -62,7 +62,6 @@
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
-#include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
 #include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"
@@ -135,7 +134,6 @@ Void graded_flow_init(const Vector<ValidatedProcedure>& f,
                       Vector<Graded<Differential<X>>>& yta,
                       const Vector<X>& x, const X& t0, const Vector<X>& a,
                       DegreeType so, DegreeType) {
-    LOGGING_SCOPE_CREATE;
     const SizeType xs = x.size();
     const SizeType as = a.size();
     const SizeType ress = f.result_size();
@@ -164,14 +162,11 @@ Void graded_flow_init(const Vector<ValidatedProcedure>& f,
             yta[xs + 1u + i] = Graded<Differential<X>>(Differential<X>::variable(xs + as, so, a[i], xs + i));
         }
     }
-    LOGGING_PRINTLN_AT(1, "fy=" << fy << ", tmp=" << tmp << ", yta=" << yta);
 }
 
 template<class X>
 Void graded_flow_iterate(const Vector<ValidatedProcedure>& p,
                          Vector<Graded<Differential<X>>>& fy, List<Graded<Differential<X>>>& tmp, Vector<Graded<Differential<X>>>& yta) {
-    LOGGING_SCOPE_CREATE;
-    LOGGING_PRINTLN_AT(1, "degree=" << yta[0].degree());
     const bool is_autonomous = (p.argument_size() == yta[0][0].argument_size());
     const SizeType n = p.result_size();
 
@@ -227,7 +222,6 @@ Vector<Graded<Differential<X>>>
             gdphi[i][j].expansion().append(iter->index(), iter->coefficient());
         }
     }
-    LOGGING_PRINTLN_AT(1, "gdphi=" << gdphi);
 
     return gdphi;
 }
@@ -258,7 +252,6 @@ Vector<Differential<X>>
             }
         }
     }
-    LOGGING_PRINTLN_AT(1, "dphi=" << dphi);
     return dphi;
 }
 
@@ -301,7 +294,6 @@ auto scaled_graded_series_derivatives(const Vector<Differential<X>>& df,
     const auto precision = df.zero_element().zero_coefficient().precision();
     const auto scaling = scale(Differential<X>::variables(
         truncation_degree, Vector<X>(domain.dimension(), precision)), domain);
-    LOGGING_PRINTLN_AT(1, "ds=" << scaling << "\rs");
     // Degree-zero differentials are constant under scaling.
     return truncation_degree == 0u ? df : compose(df, scaling);
 }

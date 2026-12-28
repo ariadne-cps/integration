@@ -35,7 +35,6 @@
 #include "function/domain.hpp"
 #include "function/function_model.hpp"
 #include "integrator_interface.hpp"
-#include "logging/logging.hpp"
 #include "utility/attribute.hpp"
 #include "utility/typedefs.hpp"
 

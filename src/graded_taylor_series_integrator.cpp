@@ -61,7 +61,6 @@
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
-#include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
 #include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"
@@ -497,10 +496,6 @@ FlowStepTaylorModelType
                             const ExactBoxType& domx, const ExactIntervalType& domt, const ExactBoxType& doma, const UpperBoxType& bndx,
                             const Sweeper<FloatDP>& sweeper, DegreeType so, DegreeType to) {
     IntegrationDetail::AffineProfileTimer affine_timer(IntegrationDetail::AffineProfileStage::SeriesRecurrence);
-    LOGGING_SCOPE_CREATE;
-    LOGGING_PRINTLN_AT(1, "f=" << f);
-    LOGGING_PRINTLN_AT(1, "domx=" << domx << ", domt=" << domt << ", doma=" << doma << ", bndx=" << bndx);
-    LOGGING_PRINTLN_AT(1, "sweeper=" << sweeper << ", so=" << so << ", to=" << to);
 
     ARIADNE_PRECONDITION(f.result_size() == domx.dimension());
     ARIADNE_PRECONDITION(f.argument_size() == domx.dimension() + doma.dimension() || f.argument_size() == domx.dimension() + 1u + doma.dimension());
@@ -510,7 +505,6 @@ FlowStepTaylorModelType
     const auto centre = IntegrationDetail::graded_series_centre_derivatives(f, chart, so, to);
     const auto ranges = IntegrationDetail::graded_series_range_derivatives(f, chart, bndx, so, to);
     FlowStepTaylorModelType tphi = IntegrationDetail::assemble_graded_series(chart, centre, ranges, sweeper, so, to);
-    LOGGING_PRINTLN("phi=" << tphi);
 
     return tphi;
 }
@@ -545,22 +539,12 @@ FlowStepModelType
     graded_series_flow_step(const Vector<ValidatedProcedure>& f,
                             const ExactBoxType& domx, const ExactIntervalType& domt, const ExactBoxType& doma, const UpperBoxType& bndx,
                             ExactDouble max_err, const Sweeper<FloatDP>& sweeper, DegreeType init_so, DegreeType init_to, DegreeType max_so, DegreeType max_to) {
-    LOGGING_SCOPE_CREATE;
-    LOGGING_PRINTLN_AT(1, "f=" << f);
-    LOGGING_PRINTLN_AT(1, "domx=" << domx << ", domt=" << domt << ", doma=" << doma << ", bndx=" << bndx);
-    LOGGING_PRINTLN_AT(1, "max_err=" << max_err << ", sweeper=" << sweeper << ", " << "init_so=" << init_so << ", init_to=" << init_to << ", max_so=" << max_so << ", max_to=" << max_to);
 
     DegreeType so = init_so;
     DegreeType to = init_to;
 
     FlowStepTaylorModelType phi = graded_series_flow_step(f, domx, domt, doma, bndx, sweeper, so, to);
 
-    LOGGING_PRINTLN_AT(1, "phi=" << phi);
-    SizeType nnz = 0;
-    for (SizeType i = 0; i != phi.size(); ++i) {
-        nnz += phi.model(i).number_of_nonzeros();
-    }
-    LOGGING_PRINTLN_AT(1, "so=" << so << " to=" << to << " nnz=" << nnz << " err=" << phi.error());
 
     const FloatDPError two(2u, dp);
     FloatDPError old_error = phi.error() * FloatDPError(TRY_SPACIAL_ORDER_INCREASE_FACTOR, dp) * two;
@@ -578,9 +562,7 @@ FlowStepModelType
         old_error = phi.error();
         phi = graded_series_flow_step(f, domx, domt, doma, bndx, sweeper, so, to);
 
-        LOGGING_PRINTLN_AT(2, "so=" << so << " to=" << to << " err=" << phi.error());
     }
-    LOGGING_PRINTLN("phi=" << phi);
     return static_cast<ValidatedVectorMultivariateFunctionPatch>(phi);
 }
 

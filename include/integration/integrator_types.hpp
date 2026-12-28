@@ -47,7 +47,6 @@
 #include "integration/bounder.hpp"
 #include "integration/integrator_base.hpp"
 #include "integration/preconditioning.hpp"
-#include "logging/logging.hpp"
 #include "numeric/declarations.hpp"
 #include "numeric/dyadic.hpp"
 #include "utility/attribute.hpp"

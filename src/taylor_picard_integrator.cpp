@@ -60,7 +60,6 @@
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
-#include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
 #include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"
@@ -112,9 +111,6 @@ FlowStepModelType
 
 FlowStepModelType
     TaylorPicardIntegrator::_flow_step(const ValidatedVectorMultivariateFunction& f, const ExactBoxType& D, const ExactIntervalType& T, const ExactBoxType& A, const UpperBoxType& B) const {
-    LOGGING_SCOPE_CREATE;
-    LOGGING_PRINTLN("f=" << f);
-    LOGGING_PRINTLN("D=" << D << " T=" << T << ", A=" << A << ", B=" << B);
 
     const bool is_autonomous = (f.argument_size() == D.dimension() + A.dimension());
 
@@ -133,21 +129,17 @@ FlowStepModelType
     ExactBoxType dom = join(D, T, A);
     ExactBoxType wdom = join(D, wT, A);
     const UpperBoxType& bx = B;
-    LOGGING_PRINTLN_AT(2, "dom=" << dom << ", wdom=" << wdom);
 
     FlowStepModelType phi0 = this->function_factory().create_projection(wdom, range(0, nx));
-    LOGGING_PRINTLN_AT(1, "phi0=" << phi0);
     FlowStepModelType phi = this->function_factory().create_constants(wdom, cast_singleton(bx));
     FlowStepModelType ta = this->function_factory().create_projection(wdom, tarng);
 
-    LOGGING_PRINTLN_AT(1, "phi=" << phi);
     FlowStepModelType fphi = compose(f, join(phi0, ta));
     for (DegreeType k = 0; k != this->_maximum_temporal_order; ++k) {
         const bool stop_after_update = taylor_picard_stop_after_update(
             phi, k, this->_minimum_temporal_order, this->step_maximum_error());
         try {
             fphi = compose(f, join(std::move(phi), ta));
-            LOGGING_PRINTLN_AT(2, "fphi=" << fphi);
         } catch (...) {
             ARIADNE_THROW(FlowTimeStepException, "TaylorPicardIntegrator::flow_step", "Could not evaluate f=" << f << " over model join(phi,t,a) with phi=" << phi)
         }
@@ -155,7 +147,6 @@ FlowStepModelType
         // but since t is the midpoint of wdom, the (standard) antiderivative works
         // TODO: Change based antiderivative to be efficient when t is midpoint of domain
         phi = antiderivative(fphi, nx) + phi0;
-        LOGGING_PRINTLN_AT(2, "phi=" << phi);
         if (stop_after_update) {
             break;
         }

@@ -322,8 +322,7 @@ MPTaylorPicardStepCandidate prepare_mp_taylor_picard_candidate(
 //! \brief Expose the actual DP graded recurrence at the same internal proposal boundary as MP.
 DPGradedPicardStepCandidate prepare_dp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    bool diagnostics = false);
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart);
 
 MPGradedPicardStepCandidate prepare_mp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,

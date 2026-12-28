@@ -1377,16 +1377,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 next.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
-        // Diagnostics observe the same proposal, proof, and completion,
-        // for bounded and unlimited native refinement. The accepted
-        // covering and all sampled enclosures must remain unchanged.
+        // Independently cloned solvers must preserve proposal, proof and
+        // completion for both bounded and unlimited native refinement.
         for (const Nat refinements : {Nat(1u), Nat(0u)}) {
-            auto quiet = make_solver(1.0, refinements);
-            NumericalProducerTestAccess::enable(quiet, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
-            std::unique_ptr<GradedTaylorPicardIntegrator> verbose(quiet.clone());
-            verbose->set_diagnostics(true);
-            const auto baseline = quiet.step(fixed);
-            const auto observed = verbose->step(fixed);
+            auto solver = make_solver(1.0, refinements);
+            NumericalProducerTestAccess::enable(solver, 0u, DEFAULT_PARAMETER_PARTITION_POLICY);
+            std::unique_ptr<GradedTaylorPicardIntegrator> cloned(solver.clone());
+            const auto baseline = solver.step(fixed);
+            const auto observed = cloned->step(fixed);
             ARIADNE_TESTING_EXPECT_EQUAL(baseline.time_step(), requested);
             ARIADNE_TESTING_EXPECT_EQUAL(observed.time_step(), baseline.time_step());
             ARIADNE_TESTING_REQUIRE(baseline.parameter_partition().has_value());
@@ -7229,7 +7227,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), std::nullopt};
         const auto generate = [&](const ValidatedVectorMultivariateFunction& vf,
                                   const SeriesFlowChart& local_chart, const Raw& threshold,
-                                  DegreeType graded_order = 2u, bool diagnostics = false) {
+                                  DegreeType graded_order = 2u) {
             const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, 2u, threshold);
             const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(sweeper));
             const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(local_chart.initial, sweeper));
@@ -7237,9 +7235,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             solver.set_function_factory(factory);
             solver.set_maximum_error_refinement_iterations(1u);
             if constexpr (std::is_same_v<Raw, FloatDP>)
-                return prepare_dp_graded_picard_candidate(solver, vf, mapping, local_chart, diagnostics);
+                return prepare_dp_graded_picard_candidate(solver, vf, mapping, local_chart);
             else {
-                (void)diagnostics;
                 return prepare_mp_graded_picard_candidate(solver, vf, mapping, local_chart);
             }
         };
@@ -7394,16 +7391,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             }
         };
         check_exact_recurrence(higher_order, exact_candidate);
-        if constexpr (std::is_same_v<Raw, FloatDP>) {
-            // Diagnostics must still expose every configured iteration.
-            AffineStepProfile diagnostic_profile;
-            const auto diagnostic_candidate = [&]() {
-                ScopedAffineStepProfile scope(&diagnostic_profile);
-                return generate(constant_field, chart, zero, 5u, true);
-            }();
-            ARIADNE_TESTING_EXPECT_EQUAL(diagnostic_profile.measurements[recurrence_stage].calls, 7u);
-            check_exact_recurrence(higher_order, diagnostic_candidate);
-        }
+        AffineStepProfile longer_order_profile;
+        const auto longer_order = [&]() {
+            ScopedAffineStepProfile scope(&longer_order_profile);
+            return generate(constant_field, chart, zero, 8u);
+        }();
+        ARIADNE_TESTING_EXPECT_EQUAL(longer_order_profile.measurements[recurrence_stage].calls, 3u);
+        check_exact_recurrence(longer_order, exact_candidate);
         const auto direct = [](const auto& proposal) {
             if constexpr (std::is_same_v<Raw, FloatDP>)
                 return evaluate_dp_graded_picard_direct(proposal);

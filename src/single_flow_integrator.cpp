@@ -64,7 +64,6 @@
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
-#include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
 #include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"
@@ -365,7 +364,6 @@ FlowStepModelType
             StepSizeType hnew = hlf(hprev);
             hprev = h;
             h = StepSizeType(hnew.get_d());
-            LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
         }
     }
 }
@@ -386,11 +384,6 @@ FlowStepModelType
     FlowStepModelType phi = this->flow_step(vf, dx, hred, bx);
     Nat reduction_count = 0u;
     while (not definitely(subset(phi.range(), cast_exact_box(bx)))) {
-        LOGGING_PRINTLN_AT(1, "[FixedStepBoundCheck]"
-                                  << " reduction=" << reduction_count
-                                  << " h=" << hred
-                                  << " bx=" << bx
-                                  << " flow_range=" << phi.range());
         if (reduction_count >= 32u) {
             std::stringstream msg;
             msg << "SingleFlowIntegratorBase::flow_step(vf,dx,h): flow range did not fit the "
@@ -401,13 +394,6 @@ FlowStepModelType
         hred = hlf(hred);
         ++reduction_count;
         phi = this->flow_step(vf, dx, hred, bx);
-    }
-    if (reduction_count != 0u) {
-        LOGGING_PRINTLN_AT(1, "[FixedStepBoundCheck]"
-                                  << " accepted=true reductions=" << reduction_count
-                                  << " h=" << hred
-                                  << " bx=" << bx
-                                  << " flow_range=" << phi.range());
     }
     if (hred == h) {
         return phi;
@@ -439,7 +425,6 @@ FlowStepModelType
             }
             hprev = h;
             h = smaller;
-            LOGGING_PRINTLN_AT(1, "Reduced h to " << h);
         }
     }
 }

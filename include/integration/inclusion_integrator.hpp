@@ -38,7 +38,6 @@
 #include "function/function_patch.hpp"
 #include "function/symbolic_function.hpp"
 #include "integration/integrator.hpp"
-#include "logging/logging.hpp"
 #include "utility/typedefs.hpp"
 
 namespace Ariadne {

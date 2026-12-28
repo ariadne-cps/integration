@@ -606,7 +606,6 @@ class TestIntegratorConfiguration : public Ariadne::Testing::ContextFixture {
         integrator.set_step_maximum_error(ApproximateDouble(1e-7));
         integrator.set_error_refinement_minimum_improvement_percentage(ApproximateDouble(25.0));
         integrator.set_maximum_error_refinement_iterations(2u);
-        integrator.set_diagnostics(true);
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.order(), 8u);
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.step_maximum_error(), cast_exact(ApproximateDouble(1e-7)));
         ARIADNE_TESTING_EXPECT_EQUAL(integrator.error_refinement_minimum_improvement_percentage(), 25.0_x);

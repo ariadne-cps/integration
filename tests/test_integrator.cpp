@@ -363,8 +363,8 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
   public:
     using ContextFixture::ContextFixture;
 
-    //! \brief Diagnostics enable the graded step breakdown logging path.
-    Void test_graded_diagnostics() {
+    //! \brief Repeated graded Picard steps preserve the result dimension.
+    Void test_graded_repeated_steps() {
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const EffectiveVectorMultivariateFunction f = {x};
         const ExactBoxType initial{
@@ -374,7 +374,6 @@ class TestIntegratorExtras : public Ariadne::Testing::ContextFixture {
             {-1.0_x, 1.0_x}
         };
         GradedTaylorPicardIntegrator solver(StepMaximumError(0.25), Order(4u), StepSweepThreshold(0.125));
-        solver.set_diagnostics(true);
         const auto flow = solver.flow_step(f, initial, StepSizeType(0.0625_x), bound);
         ARIADNE_TESTING_PROVE(flow.result_size() == 1u);
         ARIADNE_TESTING_PROVE(solver.flow_step(f, initial, StepSizeType(0.0625_x), bound).result_size() == 1u);
@@ -644,7 +643,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v4, test_time_variant);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v4, test_time_variant_with_parameters);
     ARIADNE_TESTING_ADD_VARIANT_TEST(integrator_v4, test_step_size);
-    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_diagnostics);
+    ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_repeated_steps);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_gronwall_contract);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_integrator_write_variants);
     ARIADNE_TESTING_ADD_TEST(TestIntegratorExtras, test_graded_affine_proposal_contracts);

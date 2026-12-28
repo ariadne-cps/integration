@@ -63,7 +63,6 @@
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
-#include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
 #include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"

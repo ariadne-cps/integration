@@ -60,7 +60,6 @@
 #include "integration/bounder.hpp"
 #include "integration/validated_integration_request.hpp"
 #include "interval/interval.hpp"
-#include "logging/logging.hpp"
 #include "numeric/numeric.hpp"
 #include "sweeping_step_profile.hpp"
 #include "utility/container.hpp"
@@ -84,26 +83,6 @@ inline ApproximateNumber operator/(ApproximateNumber y1, ValidatedUpperNumber y2
 inline ExactNumber cast_exact(ApproximateNumber y) { return cast_exact(y.get(dp)); }
 
 namespace {
-
-//! \brief Report the same numerical stages in either graded Picard entry point.
-//! \details Diagnostics observe the actual proposal recurrence, not a second
-//! integration or a covering certificate.
-void graded_picard_diagnostic(bool enabled, const char* phase, SizeType iteration,
-                              const FlowStepModelType& model) {
-    if (!enabled) return;
-    LOGGING_SCOPE_CREATE;
-    const auto& taylor_model =
-        dynamic_cast<const ValidatedVectorMultivariateTaylorFunctionModelDP&>(model.reference());
-    SizeType nnz = 0u;
-    for (SizeType i = 0; i != taylor_model.size(); ++i)
-        nnz += taylor_model[i].number_of_nonzeros();
-    LOGGING_PRINTLN_AT(1, "[GradedStepBreakdown]"
-                              << " phase=" << phase
-                              << " iteration=" << iteration
-                              << " nnz=" << nnz
-                              << " errors=" << model.errors()
-                              << " error=" << model.error());
-}
 
 //! \brief Native graded Picard refinement selection on the global error metric.
 template<class Errors>
@@ -143,7 +122,7 @@ GradedTaylorPicardIntegrator::GradedTaylorPicardIntegrator(StepMaximumError err,
           DoublePrecision(), order, FloatDP(cast_exact(threshold.value()), DoublePrecision()))),
       _error_refinement_minimum_improvement_percentage(cast_exact(0.02)),
       _maximum_error_refinement_iterations(0u),
-      _order(order), _diagnostics(false) {}
+      _order(order) {}
 
 FlowStepModelType
     GradedTaylorPicardIntegrator::flow_step(const ValidatedVectorMultivariateFunction& vf, const ExactBoxType& dx, const StepSizeType& h, const UpperBoxType& bx) const {
@@ -163,9 +142,6 @@ FlowStepModelType
 
 FlowStepModelType
     GradedTaylorPicardIntegrator::_flow_step(const ValidatedVectorMultivariateFunction& f, const ExactBoxType& D, const ExactIntervalType& T, const ExactBoxType& A, const UpperBoxType& B) const {
-    LOGGING_SCOPE_CREATE;
-    LOGGING_PRINTLN("f=" << f);
-    LOGGING_PRINTLN("D=" << D << " T=" << T << ", A=" << A << ", B=" << B);
 
     const bool is_autonomous = (f.argument_size() == D.dimension() + A.dimension());
 
@@ -184,31 +160,20 @@ FlowStepModelType
     ExactBoxType dom = join(D, T, A);
     ExactBoxType wdom = join(D, wT, A);
     const UpperBoxType& bx = B;
-    LOGGING_PRINTLN_AT(2, "dom=" << dom << ", wdom=" << wdom);
 
     FlowStepModelType phi0 = this->function_factory().create_projection(wdom, range(0, nx));
-    LOGGING_PRINTLN_AT(1, "phi0=" << phi0);
     FlowStepModelType phi = this->function_factory().create_constants(wdom, cast_singleton(bx));
     FlowStepModelType ta = this->function_factory().create_projection(wdom, tarng);
 
-    LOGGING_PRINTLN_AT(1, "phi=" << phi);
-
-    const auto diagnostic_print = [&](const char* phase, SizeType iteration, const FlowStepModelType& model) {
-        graded_picard_diagnostic(this->_diagnostics, phase, iteration, model);
-    };
 
     FlowStepModelType fphi = compose(f, join(phi0, ta));
-    diagnostic_print("initial_fphi", 0u, fphi);
     for (DegreeType k = 0; k != this->_order; ++k) {
         try {
             fphi = compose(f, join(std::move(phi), ta));
-            LOGGING_PRINTLN_AT(2, "fphi=" << fphi);
         } catch (...) {
             ARIADNE_THROW(FlowTimeStepException, "GradedTaylorPicardIntegrator::flow_step", "Could not evaluate f=" << f << " over model join(phi,t,a) with phi=" << phi)
         }
         phi = antiderivative(fphi, nx) + phi0;
-        LOGGING_PRINTLN_AT(2, "phi=" << phi);
-        diagnostic_print("picard", k + 1u, phi);
     }
     // The historical type-erased refines helper uses get(dp), which
     // cannot extract an MP-backed number in all numeric configurations.
@@ -220,11 +185,8 @@ FlowStepModelType
         return std::nullopt;
     }();
     auto errors = phi.errors();
-    LOGGING_PRINTLN_AT(2, "initial errors to validate=" << errors);
     fphi = compose(f, join(std::move(phi), ta));
-    diagnostic_print("validation_fphi", 1u, fphi);
     phi = antiderivative(fphi, nx) + phi0;
-    diagnostic_print("validation_phi", 1u, phi);
     auto new_errors = phi.errors();
     for (SizeType i = 0; i < errors.size(); ++i) {
         const bool radius_refines = mp_precision
@@ -235,16 +197,13 @@ FlowStepModelType
         }
     }
     errors = new_errors;
-    LOGGING_PRINTLN_AT(2, "validated errors=" << errors);
-    DegreeType diagnostic_refinement_iteration = 0u;
+    DegreeType refinement_iteration = 0u;
     for (;;) {
-        ++diagnostic_refinement_iteration;
+        ++refinement_iteration;
         fphi = compose(f, join(std::move(phi), ta));
-        diagnostic_print("refinement_fphi", diagnostic_refinement_iteration, fphi);
         phi = antiderivative(fphi, nx) + phi0;
-        diagnostic_print("refinement_phi", diagnostic_refinement_iteration, phi);
         new_errors = phi.errors();
-        if (this->_maximum_error_refinement_iterations != 0u && diagnostic_refinement_iteration >= this->_maximum_error_refinement_iterations) {
+        if (this->_maximum_error_refinement_iterations != 0u && refinement_iteration >= this->_maximum_error_refinement_iterations) {
             errors = new_errors;
             break;
         }
@@ -252,10 +211,8 @@ FlowStepModelType
                                          mp_precision))
             break;
         errors = new_errors;
-        LOGGING_PRINTLN_VAR_AT(2, errors);
     }
 
-    diagnostic_print("final", diagnostic_refinement_iteration, phi);
     if (possibly(phi.error() > this->step_maximum_error())) {
         ARIADNE_THROW(FlowTimeStepException, "GradedTaylorPicardIntegrator::flow_step", "Integration of " << f << " starting in " << D << " over time interval " << T << " of length " << h << " has error " << phi.error() << ", which exceeds step maximum error " << this->step_maximum_error())
     }
@@ -294,8 +251,6 @@ Void GradedTaylorPicardIntegrator::set_error_refinement_minimum_improvement_perc
 Void GradedTaylorPicardIntegrator::set_maximum_error_refinement_iterations(Nat n) { _maximum_error_refinement_iterations = n; }
 
 Nat GradedTaylorPicardIntegrator::maximum_error_refinement_iterations() const { return _maximum_error_refinement_iterations; }
-
-Void GradedTaylorPicardIntegrator::set_diagnostics(Bool diagnostics) { _diagnostics = diagnostics; }
 
 GradedTaylorPicardIntegrator* GradedTaylorPicardIntegrator::clone() const { return new GradedTaylorPicardIntegrator(*this); }
 
@@ -395,7 +350,7 @@ template<class Model = FlowStepTaylorModelType>
 IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
     const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const IntegrationDetail::SeriesFlowChart& chart, bool diagnostics,
+    const IntegrationDetail::SeriesFlowChart& chart,
     const std::optional<IntegrationDetail::PicardRaw<Model>>& limit = std::nullopt) {
     const SizeType n = chart.initial.dimension();
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
@@ -410,29 +365,23 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     const auto supplied_seed = picard_supplied_seed<Model>(chart, precision);
     const RangeBox seed = supplied_seed ? *supplied_seed : RangeBox(UpperBoxType(chart.initial), precision);
     FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
-    const auto update = [&](const char* field_phase, const char* model_phase, SizeType iteration,
-                            bool check_fixed_image = false) {
+    const auto update = [&](bool check_fixed_image = false) {
         AffineProfileTimer recurrence_timer(AffineProfileStage::SeriesRecurrence);
         auto fphi = compose(field, join(phi, ta));
-        if (field_phase != nullptr)
-            graded_picard_diagnostic(diagnostics, field_phase, iteration, fphi);
         auto next = antiderivative(fphi, n) + phi0;
         // Test the full native tube before releasing the input, without a
         // point-model copy or a separate allocation of component radii.
         const bool stationary = check_fixed_image &&
             IntegrationDetail::same_picard_model(native_picard_model<Model>(phi), native_picard_model<Model>(next));
         phi = std::move(next);
-        graded_picard_diagnostic(diagnostics, model_phase, iteration, phi);
         return stationary;
     };
-    if (diagnostics)
-        graded_picard_diagnostic(true, "initial_fphi", 0u, compose(field, join(phi0, ta)));
     for (DegreeType k = 0u; k != solver.order(); ++k) {
         // Remaining configured iterations would apply the same operator
         // to an exactly identical tube. Still execute the mandatory
-        // validation update below, and retain every diagnostic observation.
-        const bool check_fixed_image = !diagnostics && k + 1u < solver.order();
-        if (update(nullptr, "picard", SizeType(k) + 1u, check_fixed_image)) break;
+        // validation update below.
+        const bool check_fixed_image = k + 1u < solver.order();
+        if (update(check_fixed_image)) break;
     }
 
     auto point = series_point_reference(native_picard_model<Model>(phi));
@@ -445,20 +394,19 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     std::vector<Model> previous;
     std::vector<std::vector<Raw>> native_update_radii;
     bool fixed_image = false;
-    const auto retain_update = [&](const char* field_phase, const char* model_phase, SizeType iteration) {
+    const auto retain_update = [&]() {
         // If a validated image is exactly its input tube, it is also a
         // validated image of the next identical input. Preserve the logical
         // recurrence and its stopping rule, but do not compose/integrate again.
         // Equal polynomials with different errors are NOT sufficient here.
-        // Diagnostics retain the original field/model observations.
-        if (fixed_image && !diagnostics) {
+        if (fixed_image) {
             auto radii = native_update_radii.back();
             previous.push_back(point);
             native_update_radii.push_back(std::move(radii));
             return;
         }
         const auto& input_radii = native_update_radii.empty() ? trial_radii : native_update_radii.back();
-        update(field_phase, model_phase, iteration);
+        update();
         auto output_radii = picard_component_radii(native_picard_model<Model>(phi));
         bool equal_radii = input_radii.size() == output_radii.size();
         for (SizeType i = 0u; equal_radii && i != output_radii.size(); ++i)
@@ -471,20 +419,19 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     };
     // Mandatory native validation update. Its proof is deferred to the
     // observed domain, not inferred from global scalar error comparison.
-    retain_update("validation_fphi", "validation_phi", 1u);
+    retain_update();
     auto errors = picard_component_radii(native_picard_model<Model>(phi));
     // Preserve the mandatory first update and zero (unlimited) iteration
     // cap. Both precisions compare the actual represented radii.
     SizeType iteration = 1u;
     for (;; ++iteration) {
-        retain_update("refinement_fphi", "refinement_phi", iteration);
+        retain_update();
         const auto new_errors = picard_component_radii(native_picard_model<Model>(phi));
         if (!picard_refinement_should_continue(errors, new_errors, iteration,
                 solver.maximum_error_refinement_iterations(),
                 solver.error_refinement_minimum_improvement_percentage())) break;
         errors = new_errors;
     }
-    graded_picard_diagnostic(diagnostics, "final", iteration, phi);
     auto native_trial_radii = trial_radii;
     auto recurrence = std::make_shared<const IntegrationDetail::TypedGradedPicardRecurrence<Model>>(
         field, native_picard_model<Model>(phi0), native_picard_model<Model>(ta), std::move(previous), std::move(point));
@@ -715,12 +662,11 @@ std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
 
 IntegrationDetail::DPGradedPicardStepCandidate IntegrationDetail::prepare_dp_graded_picard_candidate(
     const GradedTaylorPicardIntegrator& solver, const ValidatedVectorMultivariateFunction& field,
-    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
-    bool diagnostics) {
+    const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart) {
     if (!valid_picard_chart(field, chart) || solver.order() == 0u)
         throw std::invalid_argument("Invalid DP graded Picard proposal chart or order");
     return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelDP>(
-        solver, field, mapping, chart, diagnostics);
+        solver, field, mapping, chart);
 }
 
 IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_graded_picard_candidate(
@@ -730,7 +676,7 @@ IntegrationDetail::MPGradedPicardStepCandidate IntegrationDetail::prepare_mp_gra
     if (!valid_picard_chart(field, chart) || solver.order() == 0u)
         throw std::invalid_argument("Invalid MP graded Picard proposal chart or order");
     return prepare_graded_picard_candidate<ValidatedVectorMultivariateTaylorFunctionModelMP>(
-        solver, field, mapping, chart, false, limit);
+        solver, field, mapping, chart, limit);
 }
 
 std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<ValidatedVectorMultivariateTaylorFunctionModelDP>>
@@ -788,7 +734,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
     const auto prepare = [this](const ValidatedVectorMultivariateFunction& field,
         const ValidatedVectorMultivariateFunctionPatch& mapping, const SeriesFlowChart& chart,
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<GradedPicardStepCandidate> {
-        return prepare_dp_graded_picard_candidate(*this, field, mapping, chart, this->_diagnostics);
+        return prepare_dp_graded_picard_candidate(*this, field, mapping, chart);
     };
     return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf, 1u, false, true,
