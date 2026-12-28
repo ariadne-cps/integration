@@ -70,13 +70,13 @@ double median(std::vector<double> timings) {
 template<class Raw, class Model>
 void compare(const char* label, const char* arithmetic, unsigned bits, typename Raw::PrecisionType precision,
              const ValidatedVectorMultivariateFunction& field, const ExactBoxType& initial,
-             DegreeType order, const Raw& threshold) {
+             DegreeType graded_order, const Raw& threshold) {
     const StepSizeType h(0.03125_x);
     const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u), std::nullopt};
-    const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, order, threshold);
+    const Sweeper<Raw> sweeper = GradedThresholdSweeper<Raw>(precision, graded_order, threshold);
     const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<TaylorModel<ValidatedTag, Raw>>(sweeper));
     const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(initial, sweeper));
-    GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(order));
+    GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(graded_order));
     solver.set_function_factory(factory);
     solver.set_maximum_error_refinement_iterations(6u);
     const auto candidate = [&]() {
@@ -89,7 +89,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
     const SizeType n = point.result_size();
     const SizeType updates = candidate.previous().size();
     const auto report_status = [&](const char* status) {
-        std::cout << "STATUS," << label << ',' << arithmetic << ',' << bits << ',' << order << ','
+        std::cout << "STATUS," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
                   << csv_error(threshold) << ',' << updates << ',' << status << '\n';
     };
     if (updates == 0u || candidate.native_update_radii.size() != updates)
@@ -160,7 +160,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
         for (SizeType j = 0u; j != n; ++j) {
             if (native[j] != candidate.native_update_radii[k][j])
                 throw std::logic_error("Native replay comparison changed the retained radius");
-            std::cout << "QUALITY," << label << ',' << arithmetic << ',' << bits << ',' << order << ','
+            std::cout << "QUALITY," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
                       << csv_error(threshold) << ',' << k << ',' << j << ','
                       << csv_error(input_radii(k)[j]) << ',' << csv_error(native[j]) << ','
                       << csv_error((*bound)[j]) << ',' << csv_error(cap[j]) << '\n';
@@ -210,7 +210,7 @@ void compare(const char* label, const char* arithmetic, unsigned bits, typename 
         first_times.push_back(measure(run_preparation));
         replay_times.push_back(measure(run_replay));
     }
-    std::cout << "TIMING," << label << ',' << arithmetic << ',' << bits << ',' << order << ','
+    std::cout << "TIMING," << label << ',' << arithmetic << ',' << bits << ',' << graded_order << ','
               << csv_error(threshold) << ',' << updates << ',' << selected.size() << ','
               << samples << ',' << repetitions << ',' << median(native_times) << ','
               << median(total_times) << ',' << median(first_times) << ',' << median(replay_times) << ','
@@ -225,20 +225,20 @@ void campaign(const char* arithmetic, unsigned bits, typename Raw::PrecisionType
     const auto v = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
     const ExactBoxType scalar{{0.125_x, 0.25_x}};
     const ExactBoxType coupled{{0.125_x, 0.25_x}, {0.25_x, 0.375_x}};
-    for (const DegreeType order : {2u, 4u, 8u}) {
+    for (const DegreeType graded_order : {DegreeType{2u}, DegreeType{4u}, DegreeType{8u}}) {
         for (const Raw& threshold : {Raw(0u, precision), Raw(0x1p-40_x, precision)}) {
             compare<Raw, Model>("constant", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{x * 0u + 0.125_x}),
-                scalar, order, threshold);
+                scalar, graded_order, threshold);
             compare<Raw, Model>("linear", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{x}),
-                scalar, order, threshold);
+                scalar, graded_order, threshold);
             compare<Raw, Model>("coupled-polynomial", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{sqr(u), u + v}),
-                coupled, order, threshold);
+                coupled, graded_order, threshold);
             compare<Raw, Model>("analytic", arithmetic, bits, precision,
                 ValidatedVectorMultivariateFunction(EffectiveVectorMultivariateFunction{sin(x)}),
-                scalar, order, threshold);
+                scalar, graded_order, threshold);
         }
     }
 }
