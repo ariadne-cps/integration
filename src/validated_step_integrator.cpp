@@ -143,7 +143,7 @@ ValidatedVectorMultivariateFunctionPatch compose_interval_branch(
                 return ValidatedVectorMultivariateFunctionPatch(
                     IntegrationDetail::compose_affine_with_allocated_accuracy(
                         Matrix<FloatDPBounds>(frame->linear_map()), frame->centre(),
-                        *outer, *inner, *target, branch, suggestions));
+                        *outer, *inner, *target, branch, suggestions, reach));
             }
             auto& record = coordinated->attempt.record;
             auto& branch = reach ? record.reaches.emplace_back() : record.endpoint.emplace();
@@ -561,7 +561,7 @@ ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_compositi
             auto result = coordinated.compose_scoped_affine_branch(reach,
                 [&](const auto& budget, auto& record, const auto& suggestions) {
                     return compose_affine_with_scoped_accuracy(output->linear, output->offset,
-                        operand.point, operand.arguments, radii, budget, record, suggestions);
+                        operand.point, operand.arguments, radii, budget, record, suggestions, reach);
                 });
             ValidatedVectorMultivariateFunctionPatch physical(result);
             // Restore the exact proved stationary rows before constructing

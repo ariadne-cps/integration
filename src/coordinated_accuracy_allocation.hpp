@@ -416,12 +416,13 @@ template<class Raw>
 struct AffineEvidenceExperiment {
     using Symbolic = ValidatedVectorTaylorFunction<Raw, SymbolicRemainderPolicy>;
     AffineEvidenceExperimentMode mode;
-    std::optional<TaylorRemainderDetail::IntervalCompositionEvidence<Raw>> interval;
-    std::optional<typename Symbolic::CompositionEvidence> symbolic;
+    std::optional<TaylorRemainderDetail::IntervalCompositionEvidence<Raw>> interval[2];
+    std::optional<typename Symbolic::CompositionEvidence> symbolic[2];
     SizeType calls = 0u;
     SizeType captures = 0u;
     SizeType hits = 0u;
     SizeType misses = 0u;
+    SizeType operand_misses = 0u, budget_misses = 0u, certificate_misses = 0u;
     inline static thread_local AffineEvidenceExperiment* active = nullptr;
 
     explicit AffineEvidenceExperiment(AffineEvidenceExperimentMode selected) : mode(selected), previous(active) {
@@ -439,19 +440,24 @@ Patch experimental_affine_composition(
     const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& outer, const Patch& inner, const std::vector<Raw>& allowances,
     TaylorRemainderDetail::PhysicalCompositionBudgetReport<typename Raw::PrecisionType>& report,
-    const std::vector<Raw>& suggestions) {
+    const std::vector<Raw>& suggestions, bool reach) {
     auto* experiment = AffineEvidenceExperiment<Raw>::active;
     if (experiment == nullptr)
         return compose_affine_with_budget(output, offset, outer, inner, allowances, report, suggestions);
     ++experiment->calls;
-    if (experiment->mode == AffineEvidenceExperimentMode::Replay && experiment->interval) {
-        auto result = experiment->interval->replay_affine(output, offset, outer, inner, allowances, report);
-        if (result) { ++experiment->hits; return std::move(*result); }
+    if (experiment->mode == AffineEvidenceExperimentMode::Replay && experiment->interval[reach ? 0u : 1u]) {
+        if (!experiment->interval[reach ? 0u : 1u]->matches(outer, inner)) ++experiment->operand_misses;
+        else if (!experiment->interval[reach ? 0u : 1u]->accepts_local_budget(allowances)) ++experiment->budget_misses;
+        else {
+            auto result = experiment->interval[reach ? 0u : 1u]->replay_affine(output, offset, outer, inner, allowances, report);
+            if (result) { ++experiment->hits; return std::move(*result); }
+            ++experiment->certificate_misses;
+        }
         ++experiment->misses;
     }
     auto captured = TaylorRemainderDetail::IntervalCompositionEvidence<Raw>::capture_affine(
         output, offset, outer, inner, allowances, report, suggestions);
-    experiment->interval.emplace(std::move(captured.second));
+    experiment->interval[reach ? 0u : 1u].emplace(std::move(captured.second));
     ++experiment->captures;
     return std::move(captured.first);
 }
@@ -462,20 +468,24 @@ State experimental_affine_composition(
     const Patch& outer, const State& inner, const std::vector<Raw>& allowances,
     SymbolicRemainderPolicy policy,
     TaylorRemainderDetail::PhysicalCompositionBudgetReport<typename Raw::PrecisionType>& report,
-    const std::vector<Raw>& suggestions) {
+    const std::vector<Raw>& suggestions, bool reach) {
     auto* experiment = AffineEvidenceExperiment<Raw>::active;
     if (experiment == nullptr)
         return compose_affine_with_budget(output, offset, outer, inner, allowances, policy, report, suggestions);
     ++experiment->calls;
-    if (experiment->mode == AffineEvidenceExperimentMode::Replay && experiment->symbolic) {
-        auto result = experiment->symbolic->replay_affine_with_budget(
-            output, offset, outer, inner, allowances, policy, report);
-        if (result) { ++experiment->hits; return std::move(*result); }
+    if (experiment->mode == AffineEvidenceExperimentMode::Replay && experiment->symbolic[reach ? 0u : 1u]) {
+        if (!experiment->symbolic[reach ? 0u : 1u]->matches(outer, inner)) ++experiment->operand_misses;
+        else if (!experiment->symbolic[reach ? 0u : 1u]->accepts_local_budget(allowances)) ++experiment->budget_misses;
+        else {
+            auto result = experiment->symbolic[reach ? 0u : 1u]->replay_affine_with_budget(output, offset, outer, inner, allowances, policy, report);
+            if (result) { ++experiment->hits; return std::move(*result); }
+            ++experiment->certificate_misses;
+        }
         ++experiment->misses;
     }
     auto captured = State::capture_affine_composition_with_budget(
         output, offset, outer, inner, allowances, policy, report, suggestions);
-    experiment->symbolic.emplace(std::move(captured.second));
+    experiment->symbolic[reach ? 0u : 1u].emplace(std::move(captured.second));
     ++experiment->captures;
     return std::move(captured.first);
 }
@@ -486,11 +496,11 @@ State compose_affine_with_allocated_accuracy(
     const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& outer, const State& inner, SymbolicRemainderPolicy physical_policy,
     const std::vector<Raw>& targets, TypedAffineCompositionAccuracyRecord<Raw>& record,
-    const std::vector<Raw>& suggestions = {}) {
+    const std::vector<Raw>& suggestions = {}, bool reach = false) {
     return certify_allocated_affine_composition(output, outer, targets, record,
                                                 [&](const auto& allowances, auto& report) {
                                                     return experimental_affine_composition(output, offset, outer, inner,
-                                                                                      allowances, physical_policy, report, suggestions);
+                                                                                      allowances, physical_policy, report, suggestions, reach);
                                                 });
 }
 
@@ -500,11 +510,11 @@ Patch compose_affine_with_allocated_accuracy(
     const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& outer, const Patch& inner,
     const std::vector<Raw>& targets, TypedAffineCompositionAccuracyRecord<Raw>& record,
-    const std::vector<Raw>& suggestions = {}) {
+    const std::vector<Raw>& suggestions = {}, bool reach = false) {
     return certify_allocated_affine_composition(output, outer, targets, record,
                                                 [&](const auto& allowances, auto& report) {
                                                     return experimental_affine_composition(output, offset, outer, inner,
-                                                                                      allowances, report, suggestions);
+                                                                                      allowances, report, suggestions, reach);
                                                 });
 }
 
@@ -517,11 +527,11 @@ State compose_affine_with_scoped_accuracy(
     const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& point, const State& inner, SymbolicRemainderPolicy physical_policy,
     const std::vector<Raw>& correction, const std::vector<Raw>& targets,
-    TypedAffineCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}) {
+    TypedAffineCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}, bool reach = false) {
     return certify_affine_composition(output, point, targets, record,
         [&](const auto& allowances, auto& report) {
             return experimental_affine_composition(output, offset, point, inner,
-                allowances, physical_policy, report, suggestions);
+                allowances, physical_policy, report, suggestions, reach);
         }, &correction, [&](State result, const auto& mapped, const auto&) {
             return State(result.polynomial_part(), result.symbolic_remainder().minkowski_sum(*mapped),
                 physical_policy);
@@ -534,10 +544,10 @@ Patch compose_affine_with_scoped_accuracy(
     const Matrix<Bounds<Raw>>& output, const Vector<Raw>& offset,
     const Patch& point, const Patch& inner,
     const std::vector<Raw>& correction, const std::vector<Raw>& targets,
-    TypedAffineCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}) {
+    TypedAffineCompositionAccuracyRecord<Raw>& record, const std::vector<Raw>& suggestions = {}, bool reach = false) {
     return certify_affine_composition(output, point, targets, record,
         [&](const auto& allowances, auto& report) {
-            return experimental_affine_composition(output, offset, point, inner, allowances, report, suggestions);
+            return experimental_affine_composition(output, offset, point, inner, allowances, report, suggestions, reach);
         }, &correction, [](Patch result, const auto&, const std::vector<Raw>& radii) {
             for (SizeType i = 0u; i != result.result_size(); ++i)
                 result.model(i).error() += typename Patch::ErrorType(radii[i]);

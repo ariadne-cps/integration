@@ -22,7 +22,7 @@ using Clock = std::chrono::steady_clock;
 
 struct Observation {
     double us;
-    SizeType calls, captures, hits, misses, patches;
+    SizeType calls, captures, hits, misses, patches, operand_misses, budget_misses, certificate_misses;
     FloatDP radius;
     std::vector<StepSizeType> durations;
 };
@@ -49,7 +49,7 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
     CoordinatedAccuracyController controller(settings);
     std::optional<ValidatedIntegrationStep> previous;
     std::optional<Experiment> experiment;
-    Observation result{0.0,0u,0u,0u,0u,0u,FloatDP(0u,dp),{}};
+    Observation result{0.0,0u,0u,0u,0u,0u,0u,0u,0u,FloatDP(0u,dp),{}};
     const auto start = Clock::now();
     if (mode != 0u) experiment.emplace(mode == 1u ? AffineEvidenceExperimentMode::Capture : AffineEvidenceExperimentMode::Replay);
     for (unsigned k=0u; k!=16u; ++k) {
@@ -65,6 +65,9 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
     if (experiment) {
         result.calls=experiment->calls; result.captures=experiment->captures;
         result.hits=experiment->hits; result.misses=experiment->misses;
+        result.operand_misses=experiment->operand_misses;
+        result.budget_misses=experiment->budget_misses;
+        result.certificate_misses=experiment->certificate_misses;
         experiment.reset();
     }
     result.us=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
@@ -78,7 +81,7 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
 }
 int main() {
     std::cout << std::setprecision(17)
-              << "# SAMPLE,workload,policy,mode,sample,us,calls,captures,hits,misses,patches,endpoint_radius\n";
+              << "# SAMPLE,workload,policy,mode,sample,us,calls,captures,hits,misses,patches,operand_misses,budget_misses,certificate_misses,endpoint_radius\n";
     for (bool nonlinear:{false,true}) for (bool symbolic:{false,true}) {
         for (unsigned sample=0u;sample!=7u;++sample) {
             for (unsigned rotation=0u;rotation!=3u;++rotation) {
@@ -87,7 +90,7 @@ int main() {
                 std::cout << "SAMPLE," << (nonlinear?"quadratic":"linear") << ','
                           << (symbolic?"symbolic":"interval") << ',' << mode << ',' << sample << ','
                           << v.us << ',' << v.calls << ',' << v.captures << ',' << v.hits << ','
-                          << v.misses << ',' << v.patches << ','
+                          << v.misses << ',' << v.patches << ',' << v.operand_misses << ',' << v.budget_misses << ',' << v.certificate_misses << ','
                           << Ariadne::IntegrationBenchmark::csv_error(v.radius) << std::endl;
             }
         }

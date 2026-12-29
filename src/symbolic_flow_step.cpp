@@ -523,7 +523,7 @@ State compose_prepared_symbolic_branch(
             return coordinated->compose_scoped_affine_branch(time.has_value(),
                 [&](const auto& budget, auto& record, const auto& suggestions) {
                     return IntegrationDetail::compose_affine_with_scoped_accuracy(output->linear, output->offset,
-                        outer, inner, *physical_policy, radii, budget, record, suggestions);
+                        outer, inner, *physical_policy, radii, budget, record, suggestions, time.has_value());
                 });
         if (coordinated != nullptr)
             return coordinated->compose_scoped_branch(outer, inner, radii, time.has_value(), attach);
@@ -993,7 +993,7 @@ SymbolicTaylorState compose_coordinated_branch(
     }
     auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
     return IntegrationDetail::compose_with_allocated_accuracy(
-        outer, inner, *target, branch, tube ? suggestions.reach : suggestions.endpoint);
+        outer, inner, *target, branch, tube ? suggestions.reach : suggestions.endpoint, tube);
 }
 
 SymbolicTaylorState compose_coordinated_branch(

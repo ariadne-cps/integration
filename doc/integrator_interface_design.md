@@ -5987,3 +5987,8 @@ Add opt-in candidate composition interception at the common physical allocator f
 ### G4e — DP trajectory experiment driver
 
 Add a matched 16-step DP graded Picard trajectory driver for linear and quadratic fields, interval and symbolic affine continuation, with ordinary/capture/replay modes and seven rotated samples. Report actual allocator calls, captures, hits, misses, reach count and endpoint radius. Require complete fixed-duration steps and actual experiment activation. Local execution only; no speedup or generalization claimed.
+
+
+### G4e — Separate reach and endpoint evidence
+
+After zero hits in the first DP trajectory campaign, retain one certificate per branch and remainder policy. Classify misses as fixed-operand, budget or replay certification rejection. Keep the existing guarded fallback and physical acceptance. This is diagnostic, not production activation. No Function changes.
