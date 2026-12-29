@@ -5977,3 +5977,8 @@ activation, speedup or G4 closure claimed. No dependency/workflow changes.
 ### G4e — Budgeted composition cost discriminator
 
 Add a local matched affine interval/symbolic benchmark with and without actual threshold retries, 0/1/4/16 reuse opportunities and DP53 first, MP53/MP128 secondary. Compare ordinary, capture-only and guarded replay, checking physical reports and output quality. No production activation, Function changes or CI timing. End-to-end DP benefit remains the decision gate before generalization.
+
+
+### G4e — Scoped affine evidence experiment
+
+Add opt-in candidate composition interception at the common physical allocator for interval and symbolic Taylor states, including scoped corrections. One bounded certificate per policy, with guarded replay and capture on miss; ordinary remains default. Counters distinguish calls, captures, hits and misses. All physical allocation, acceptance and correction attachment remain unchanged. This first increment exposes an internal experiment scope; actual trajectory driver and measurement remain outstanding. No Function or dependency changes. Parent CI 18/18.
