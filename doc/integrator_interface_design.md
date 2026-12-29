@@ -5950,3 +5950,25 @@ No replay activated yet, no change to numerical policy or workflows.
 Qualify the new Integration dependency baseline before G4e production
 adoption. Subsequent Function work on Bernstein is independent; keep this
 exact pin until an explicit dependency update. No local builds or timings.
+
+
+### 2026-12-29 — G4e matched Taylor evidence qualification experiment
+
+The new dependency baseline 1b280b1 is functionally green (18/18).
+The maintainer requests evaluating the existing Taylor implementation
+before generalizing it. Keep Function pinned and leave production unchanged.
+The existing native evidence is not a generic analytic-field evaluation
+certificate and its Function qualification does not establish basis-neutral
+coverage. Add a standalone Integration benchmark using native physical
+Taylor substitution. Compare identical input sequences in A ordinary,
+B capture plus ordinary continuation, and C capture plus guarded replay
+with ordinary fallback. Include zero reuse, 1/4/16 opportunities, mixed
+polynomial-identity misses, degree 2/6 and DP53/MP53/MP128. Time all
+required compositions, output construction and evidence destruction;
+check captured initial result, exact expansion, native radii, independent
+interior enclosure samples and actual hit counts outside timing. Direct CSV
+output and rotated median timing; execution exclusively on maintainer's
+machine. This measures native substitution, not full Picard trajectories,
+not generic analytic evaluation, not budgeted symbolic/interval transport.
+Those are distinct subsequent qualifications; no general API, production
+activation, speedup or G4 closure claimed. No dependency/workflow changes.
