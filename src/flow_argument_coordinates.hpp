@@ -130,7 +130,6 @@ std::conditional_t<ReturnNative, Native, ValidatedVectorMultivariateFunctionPatc
             return patch;
         }
     };
-    auto arguments = appended.dimension() ? embed(previous, appended) : previous;
     // In the native, unconditioned case every appended output is an
     // independent coordinate on the same chart. Allocate the final vector
     // once instead of copying the increasingly large vector at each join.
@@ -140,15 +139,23 @@ std::conditional_t<ReturnNative, Native, ValidatedVectorMultivariateFunctionPatc
         return m + nt + i - prefix;
     };
     if (normalized_chart != nullptr && conditioning == nullptr) {
-        if (local_domain.dimension() == n) return finish_erased(arguments);
-        const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
+        const auto* native = dynamic_cast<const Native*>(previous.raw_pointer());
         if (native == nullptr)
             throw std::invalid_argument("Controlled interval composition requires the selected native Taylor chart");
-        const auto domain = native->domain();
+        // An endpoint without extra outputs needs only the owning original
+        // map. Otherwise embed each state component directly into its final
+        // slot using the very same structural scalar kernel as vector embed.
+        // This avoids an intermediate embedded vector and its erased wrapper.
+        if (local_domain.dimension() == n) return finish_erased(previous);
+        const auto domain = appended.dimension() ? product(old_domain, appended) : old_domain;
         const auto properties = native->properties();
         Native result(local_domain.dimension(), domain, properties);
-        for (SizeType i = 0u; i != n; ++i)
-            result.model(i) = native->model(i);
+        for (SizeType i = 0u; i != n; ++i) {
+            if (appended.dimension())
+                result.model(i) = embed(0u, native->model(i), appended.dimension());
+            else
+                result.model(i) = native->model(i);
+        }
         for (SizeType i = n; i != local_domain.dimension(); ++i) {
             const auto value = IntegrationDetail::structural_flow_coordinate(
                 domain, independent_coordinate(i), i, *normalized_chart, properties);
@@ -159,6 +166,7 @@ std::conditional_t<ReturnNative, Native, ValidatedVectorMultivariateFunctionPatc
         if constexpr (ReturnNative) return result;
         else return ValidatedVectorMultivariateFunctionPatch(result);
     }
+    auto arguments = appended.dimension() ? embed(previous, appended) : previous;
     auto creator = factory(arguments);
     for (SizeType i = n; i != local_domain.dimension(); ++i) {
         const SizeType coordinate = independent_coordinate(i);

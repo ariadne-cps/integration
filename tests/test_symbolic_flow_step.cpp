@@ -3928,6 +3928,21 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         compare(product(product(product(states, clock), parameters), inputs), 1u, appended, {2u, 1u, 3u});
         compare(product(product(product(states, parameters), clock), inputs), 2u, appended, {1u, 2u, 3u});
         compare(domain, std::nullopt, ExactBoxType(0u), {1u});
+        // With no explicit parameter or time outputs, the carried chart
+        // may still contain independent uncertainty coordinates.
+        auto endpoint_chart = states;
+        const auto endpoint = carried_flow_arguments<Model, true>(
+            previous, states, ExactBoxType(0u), std::nullopt, nullptr, &endpoint_chart);
+        ARIADNE_TESTING_PROVE(endpoint_chart == states);
+        ARIADNE_TESTING_PROVE(endpoint.domain() == state.domain());
+        ARIADNE_TESTING_PROVE(endpoint.precision() == precision);
+        ARIADNE_TESTING_REQUIRE(endpoint.result_size() == state.result_size());
+        ARIADNE_TESTING_PROVE(same(endpoint.model(0u).expansion(), state.model(0u).expansion()));
+        ARIADNE_TESTING_PROVE(endpoint.model(0u).error().raw() == state.model(0u).error().raw());
+        ARIADNE_TESTING_PROVE(endpoint.model(0u).sweeper().hard_degree_cap() ==
+                              state.model(0u).sweeper().hard_degree_cap());
+        ARIADNE_TESTING_PROVE(endpoint.model(0u).sweeper().absolute_sweep_threshold() ==
+                              state.model(0u).sweeper().absolute_sweep_threshold());
     }
 
     void test_batched_native_flow_arguments() {
