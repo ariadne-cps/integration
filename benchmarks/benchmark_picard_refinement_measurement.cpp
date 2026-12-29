@@ -10,6 +10,7 @@
 #include <vector>
 #include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/picard_flow_evidence.hpp"
+#include "../src/numerical_producer.hpp"
 #include "integration/integrator.hpp"
 #include "native_precision_csv.hpp"
 
@@ -39,6 +40,7 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
     initial.model(0u).set_error(P::ErrorType(FloatDP(0.015625_x, dp)));
     const ValidatedVectorMultivariateFunctionPatch mapping(initial);
     GradedTaylorPicardIntegrator solver(StepMaximumError(1e-6), Order(4u));
+    NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
     solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.03125));
     if (symbolic) solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
     else solver.set_remainder_policy(IntervalRemainderPolicy{});
