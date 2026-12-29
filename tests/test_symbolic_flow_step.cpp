@@ -3935,6 +3935,65 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         check_batched_native_flow_arguments<FloatMP>(MultiplePrecision(128_bits));
     }
 
+    //! \brief Retain only the exact full-chart state observation, never its
+    //! proposal hull or a replacement for a proper subleaf.
+    template<class Raw>
+    void check_retained_carried_state_observation(typename Raw::PrecisionType precision) {
+        using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        using RangeBox = typename Model::RangeType;
+        using namespace IntegrationDetail;
+        const Sweeper<Raw> sweeper = TrivialSweeper<Raw>(precision);
+        const ExactBoxType states{{-1, 1}};
+        const ExactBoxType parameters{{0, 1}};
+        const auto chart = product(states, parameters);
+        auto mapping = Model::projection(chart, range(0u, 1u), sweeper);
+        mapping.model(0u).set_error(Error<Raw>(Raw(0x1p-10_x, precision)));
+        const auto leaf = chart.split(0u).first;
+        const std::optional<RangeBox> retained(carried_argument_range(mapping, chart, chart));
+        SizeType evaluations = 0u;
+        const auto observe = [&](const ExactBoxType& domain, const std::optional<RangeBox>& evidence) {
+            return carried_state_observation_for_leaf(chart, domain, evidence, [&]() {
+                ++evaluations;
+                return carried_argument_range(mapping, chart, domain);
+            });
+        };
+        const auto full = observe(chart, retained);
+        ARIADNE_TESTING_PROVE(evaluations == 0u);
+        const auto restricted = observe(leaf, retained);
+        ARIADNE_TESTING_PROVE(evaluations == 1u);
+        const auto fresh = observe(chart, std::nullopt);
+        ARIADNE_TESTING_PROVE(evaluations == 2u);
+        ARIADNE_TESTING_PROVE(full[0u].lower_bound().raw() == fresh[0u].lower_bound().raw());
+        ARIADNE_TESTING_PROVE(full[0u].upper_bound().raw() == fresh[0u].upper_bound().raw());
+        ARIADNE_TESTING_PROVE(restricted[0u].upper_bound().raw() < full[0u].upper_bound().raw());
+        for (const auto& domain : {chart, leaf}) {
+            const auto expected = carried_state_parameter_range(mapping, parameters, domain);
+            const auto actual = carried_state_parameter_range(mapping, parameters, domain, nullptr, retained);
+            ARIADNE_TESTING_REQUIRE(actual.dimension() == expected.dimension());
+            for (SizeType i = 0u; i != actual.dimension(); ++i) {
+                ARIADNE_TESTING_PROVE(actual[i].lower_bound().raw().precision() == precision);
+                ARIADNE_TESTING_PROVE(actual[i].upper_bound().raw().precision() == precision);
+                ARIADNE_TESTING_PROVE(actual[i].lower_bound().raw() == expected[i].lower_bound().raw());
+                ARIADNE_TESTING_PROVE(actual[i].upper_bound().raw() == expected[i].upper_bound().raw());
+            }
+        }
+        if constexpr (std::is_same_v<Raw, FloatDP>) {
+            const ValidatedVectorMultivariateFunctionPatch erased(mapping);
+            const std::optional<ExactBoxType> evidence(carried_argument_observation(erased, chart, chart));
+            for (const auto& domain : {chart, leaf}) {
+                const auto direct = carried_argument_observation(erased, chart, domain);
+                const auto reused = carried_state_observation_for_leaf(chart, domain, evidence,
+                    [&]() { return carried_argument_observation(erased, chart, domain); });
+                ARIADNE_TESTING_PROVE(reused == direct);
+            }
+        }
+    }
+
+    void test_retained_carried_state_observation() {
+        check_retained_carried_state_observation<FloatDP>(dp);
+        check_retained_carried_state_observation<FloatMP>(MultiplePrecision(128_bits));
+    }
+
     void test_nonlinear_solver() {
         const auto initial = initial_state();
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -4741,5 +4800,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_sweeping_profile_stage_names);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_flow_coordinate_degenerate_interval);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_batched_native_flow_arguments);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_retained_carried_state_observation);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

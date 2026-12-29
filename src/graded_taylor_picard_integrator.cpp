@@ -647,11 +647,9 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
 
 //! \brief The full-chart certificate is usable only for covered observations.
 std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_direct_leaf(
-    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
+    const GradedPicardStepCandidate& candidate, const IntegrationDetail::CarriedStateObservation& observation,
     const ExactBoxType* observed_parameters) {
-    const auto observation = IntegrationDetail::carried_argument_observation(
-        candidate.mapping, candidate.mapping.domain(), leaf);
-    if (!definitely(subset(observation, candidate.reference_chart.initial)) ||
+    if (!definitely(subset(observation.states, candidate.reference_chart.initial)) ||
         (observed_parameters && !definitely(subset(*observed_parameters, candidate.reference_chart.parameters))))
         return std::nullopt;
     return evaluate_graded_picard_direct(candidate);
@@ -669,11 +667,9 @@ evaluate_mp_graded_picard_direct_leaf(
 }
 
 std::optional<TaylorPicardLeafEvidence> evaluate_graded_picard_leaf(
-    const GradedPicardStepCandidate& candidate, const ExactBoxType& leaf,
+    const GradedPicardStepCandidate& candidate, const IntegrationDetail::CarriedStateObservation& observation,
     const ExactBoxType* observed_parameters) {
-    const auto observation = IntegrationDetail::carried_argument_observation(
-        candidate.mapping, candidate.mapping.domain(), leaf);
-    return evaluate_graded_picard_observation(candidate, observation, observed_parameters);
+    return evaluate_graded_picard_observation(candidate, observation.states, observed_parameters);
 }
 
 } // namespace

@@ -77,6 +77,9 @@ struct OrdinaryAdditiveLayout {
 //! \brief Shared ordinary additive composition and complete local error budget.
 //! \details The numerical recurrence and leaf proof remain native to each
 //! method; this adapter knows only the fixed point and additive evidence.
+//! The native candidate must retain the supplied immutable mapping unchanged
+//! as its splitting_map() (a value-copy is sufficient). The full-chart
+//! Bernstein observation belongs to that mapping, not to the local flow.
 template<class NativeCandidate, class LeafEvidence,
          class Raw = FloatDP, class PrepareNative, class EvaluateNative, class PreferredNative = std::nullptr_t>
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinary_additive_producer(
@@ -94,6 +97,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
     using Envelope = TypedNativeParameterErrorEnvelope<Raw>;
     using Proof = NativeParameterErrorProof<LeafEvidence, Raw>;
     using Feedback = TypedNativeProposalFeedback<Raw>;
+    using StateObservation = std::conditional_t<std::is_same_v<Raw, FloatDP>,
+        ExactBoxType, typename Model::RangeType>;
     static_assert(std::is_same_v<Raw, RawFloat<typename Model::PrecisionType>>);
     struct SeriesCandidate {
         NativeCandidate native;
@@ -113,6 +118,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         bool native_explicit_time;
         SizeType native_time_index;
         SeriesFlowChart reference_chart;
+        // Exact full-chart Bernstein depth-zero observation retained during
+        // proposal generation; absent for fresh requests.
+        std::optional<StateObservation> full_state_observation;
         const Maps& carried() const { return composed ? *composed : local; }
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
@@ -153,9 +161,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             }
             return native_initial_mapping(request);
         }();
+        std::optional<StateObservation> full_state_observation;
         const auto initial = [&]() {
             if constexpr (std::is_same_v<Raw, FloatDP>) {
-                return native_initial_domain(request, mapping);
+                return native_initial_domain(request, mapping, full_state_observation);
             } else {
                 const auto& concrete = native_picard_model<Model>(mapping);
                 if (!request.has_initial_mapping()) {
@@ -168,9 +177,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                             throw std::invalid_argument("Inexact native factory projection");
                     return request.initial();
                 }
-                const auto observed = hull(outward_function_chart(concrete.range(), concrete.precision()),
-                    outward_function_chart(carried_argument_range(concrete, concrete.domain(), concrete.domain()),
-                        concrete.precision()));
+                const auto default_range = outward_function_chart(concrete.range(), concrete.precision());
+                const auto chart = concrete.domain();
+                full_state_observation = carried_argument_range(concrete, chart, chart);
+                const auto observed = hull(default_range,
+                    outward_function_chart(*full_state_observation, concrete.precision()));
                 return symbolic ? hull(request.initial(), observed) : observed;
             }
         }();
@@ -243,7 +254,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
                 native_parameters, parameters, request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
-                symbolic, request.has_explicit_time(), time_index, reference_chart};
+                symbolic, request.has_explicit_time(), time_index, reference_chart, std::move(full_state_observation)};
         } catch (const FlowTimeStepException&) {
             return std::nullopt;
         }
@@ -334,7 +345,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
                       candidate.native_parameters, candidate.splitting_map().domain(), domain))
                 : std::nullopt;
-            if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
+            if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&,
+                              const CarriedStateObservation&, const ExactBoxType*>) {
+                const auto& mapping = candidate.splitting_map();
+                const auto chart = mapping.domain();
+                const CarriedStateObservation states{carried_state_observation_for_leaf(
+                    chart, domain, candidate.full_state_observation,
+                    [&]() { return carried_argument_observation(mapping, chart, domain); })};
+                return evaluate(states, observed ? &*observed : nullptr);
+            } else if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
                 return evaluate(domain, observed ? &*observed : nullptr);
             } else {
                 if (observed) throw std::logic_error("Native proof does not support conditioned observations");
@@ -344,7 +363,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             const auto& mapping = native_picard_model<Model>(candidate.splitting_map());
             const Model* conditioning = candidate.conditioning
                 ? &native_picard_model<Model>(*candidate.conditioning) : nullptr;
-            const auto combined = carried_state_parameter_range(mapping, candidate.carried_parameters, domain, conditioning);
+            const auto combined = carried_state_parameter_range(mapping, candidate.carried_parameters, domain,
+                conditioning, candidate.full_state_observation);
             const auto precision = mapping.precision();
             using RangeBox = typename Model::RangeType;
             using RangeInterval = typename RangeBox::IntervalType;

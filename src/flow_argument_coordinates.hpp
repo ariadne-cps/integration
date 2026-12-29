@@ -220,6 +220,24 @@ inline ExactBoxType carried_argument_observation(
         carried_argument_range(arguments, carried_chart, leaf, method, subdivision_depth)));
 }
 
+//! \brief Select the retained Bernstein depth-zero state observation only on its full chart.
+//! \pre The retained observation was obtained from this same immutable carried
+//! map (or its exact value-copy). A proper subleaf must be observed afresh.
+//! The default range used in the proposal hull is not this observation.
+template<class Observation, class Observe>
+Observation carried_state_observation_for_leaf(const ExactBoxType& chart, const ExactBoxType& leaf,
+    const std::optional<Observation>& full_observation, const Observe& observe) {
+    if (full_observation && definitely(leaf == chart)) return *full_observation;
+    return observe();
+}
+
+//! \brief Distinguish an observed DP state box from a carried parameter leaf.
+//! \details Numerical consumers of this argument do not perform another
+//! observation of the carried map; the common producer owns that operation.
+struct CarriedStateObservation {
+    ExactBoxType states;
+};
+
 //! \brief Check containment of the represented native outer interval in a DP chart.
 //! \details The DP endpoints are exact domain data, not a numerical bound to
 //! be rounded to the selected precision before testing containment.
@@ -325,16 +343,15 @@ inline ExactBoxType carried_conditioning_with_suffix_observation(
 //! observation geometry for state and explicit conditioning maps.
 //! This is a rectangular enclosure, not a claim of independent state and
 //! parameter variation in the carried map.
-template<class Arguments, class Precision, class Convert>
-auto carried_state_parameter_range_impl(const Arguments& mapping,
+template<class Arguments, class Precision, class Convert, class RangeBox>
+RangeBox assemble_carried_state_parameter_range(const Arguments& mapping,
     const ExactBoxType& parameters, const ExactBoxType& leaf,
-    const Arguments* conditioning, Precision precision, const Convert& convert) {
+    const Arguments* conditioning, Precision precision, const Convert& convert,
+    const RangeBox& states) {
     const auto chart = mapping.domain();
     const SizeType n = mapping.result_size(), np = parameters.dimension();
-    const auto states = convert(carried_argument_range(mapping, chart, leaf));
     if (states.dimension() != n)
         throw std::logic_error("Incompatible carried state enclosure");
-    using RangeBox = std::remove_cv_t<decltype(states)>;
     using RangeInterval = typename RangeBox::IntervalType;
     // Allocate before assigning any native interval, including empty
     // state/parameter products: no default-precision box product.
@@ -365,17 +382,32 @@ auto carried_state_parameter_range_impl(const Arguments& mapping,
     return result;
 }
 
+template<class Arguments, class Precision, class Convert>
+auto carried_state_parameter_range_impl(const Arguments& mapping,
+    const ExactBoxType& parameters, const ExactBoxType& leaf,
+    const Arguments* conditioning, Precision precision, const Convert& convert) {
+    const auto states = convert(carried_argument_range(mapping, mapping.domain(), leaf));
+    return assemble_carried_state_parameter_range(mapping, parameters, leaf, conditioning,
+        precision, convert, states);
+}
+
 //! \brief Assemble native state and parameter observations at one precision.
+//! \details Only the full-chart state observation can be retained; fixed and
+//! conditioned parameter observations are still constructed on each leaf.
 template<class Model>
 typename Model::RangeType carried_state_parameter_range(const Model& mapping,
     const ExactBoxType& parameters, const ExactBoxType& leaf,
-    const std::type_identity_t<Model>* conditioning = nullptr) {
+    const std::type_identity_t<Model>* conditioning = nullptr,
+    const std::optional<typename Model::RangeType>& full_observation = std::nullopt) {
     if (conditioning != nullptr) {
         if (conditioning->precision() != mapping.precision())
             throw std::invalid_argument("Incompatible carried conditioning precision");
     }
-    return carried_state_parameter_range_impl(mapping, parameters, leaf, conditioning,
-        mapping.precision(), [](const auto& enclosure) { return enclosure; });
+    const auto chart = mapping.domain();
+    const auto states = carried_state_observation_for_leaf(chart, leaf, full_observation,
+        [&]() { return carried_argument_range(mapping, chart, leaf); });
+    return assemble_carried_state_parameter_range(mapping, parameters, leaf, conditioning,
+        mapping.precision(), [](const auto& enclosure) { return enclosure; }, states);
 }
 
 //! \brief Transitional DP chart adapter for existing rectangular proofs.

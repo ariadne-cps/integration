@@ -493,11 +493,14 @@ inline ValidatedVectorMultivariateFunctionPatch native_initial_mapping(const Fix
 //! for symbolic composition, even if the materialized map does not cover
 //! its unperturbed polynomial (e.g. a shifted remainder centre).
 inline ExactBoxType native_initial_domain(const FixedNumericalRequest& request,
-    const ValidatedVectorMultivariateFunctionPatch& mapping) {
+    const ValidatedVectorMultivariateFunctionPatch& mapping,
+    std::optional<ExactBoxType>& full_observation) {
+    full_observation.reset();
     if (!request.has_initial_mapping()) return request.initial();
     const auto chart = mapping.domain();
-    const auto observed = hull(cast_exact_box(UpperBoxType(mapping.range())),
-                               carried_argument_observation(mapping, chart, chart));
+    const auto default_range = cast_exact_box(UpperBoxType(mapping.range()));
+    full_observation = carried_argument_observation(mapping, chart, chart);
+    const auto observed = hull(default_range, *full_observation);
     return request.has_symbolic_state() ? hull(request.initial(), observed) : observed;
 }
 
