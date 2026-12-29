@@ -71,8 +71,10 @@ ScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>> structural_flow_coordinate(
 //! A controlled caller may explicitly normalize independent outer axes.
 //! This is the existing production equation/inclusion argument construction;
 //! it neither certifies an ODE nor chooses a partition.
-template<class Native = ValidatedVectorMultivariateTaylorFunctionModelDP>
-ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
+//! ReturnNative is for internal consumers retaining concrete Taylor operands;
+//! both return forms share the same construction and geometry checks.
+template<class Native = ValidatedVectorMultivariateTaylorFunctionModelDP, bool ReturnNative = false>
+std::conditional_t<ReturnNative, Native, ValidatedVectorMultivariateFunctionPatch> carried_flow_arguments(
     const ValidatedVectorMultivariateFunctionPatch& previous,
     const ExactBoxType& local_domain,
     const ExactBoxType& parameters,
@@ -115,6 +117,19 @@ ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
     for (SizeType i = prefix; i != local_domain.dimension(); ++i) {
         appended[next++] = local_domain[i];
     }
+    using Result = std::conditional_t<ReturnNative, Native, ValidatedVectorMultivariateFunctionPatch>;
+    // Erased callers and conditioned construction retain their existing
+    // boundary. A native consumer needs an owning concrete operand instead.
+    const auto finish_erased = [](const ValidatedVectorMultivariateFunctionPatch& patch) -> Result {
+        if constexpr (ReturnNative) {
+            const auto* native = dynamic_cast<const Native*>(patch.raw_pointer());
+            if (native == nullptr)
+                throw std::invalid_argument("Controlled interval composition requires the selected native Taylor chart");
+            return *native;
+        } else {
+            return patch;
+        }
+    };
     auto arguments = appended.dimension() ? embed(previous, appended) : previous;
     // In the native, unconditioned case every appended output is an
     // independent coordinate on the same chart. Allocate the final vector
@@ -125,7 +140,7 @@ ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
         return m + nt + i - prefix;
     };
     if (normalized_chart != nullptr && conditioning == nullptr) {
-        if (local_domain.dimension() == n) return arguments;
+        if (local_domain.dimension() == n) return finish_erased(arguments);
         const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
         if (native == nullptr)
             throw std::invalid_argument("Controlled interval composition requires the selected native Taylor chart");
@@ -139,7 +154,10 @@ ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
                 domain, independent_coordinate(i), i, *normalized_chart, properties);
             result.model(i) = value.model();
         }
-        return ValidatedVectorMultivariateFunctionPatch(result);
+        // Do not heap-wrap and copy a freshly constructed native vector
+        // merely to recover its concrete type at the next internal boundary.
+        if constexpr (ReturnNative) return result;
+        else return ValidatedVectorMultivariateFunctionPatch(result);
     }
     auto creator = factory(arguments);
     for (SizeType i = n; i != local_domain.dimension(); ++i) {
@@ -161,7 +179,7 @@ ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
                                             ValidatedScalarMultivariateFunction::coordinate(m + appended.dimension(), coordinate)));
         }
     }
-    return arguments;
+    return finish_erased(arguments);
 }
 
 //! \brief Observe a shared branch argument map on one original carried leaf.

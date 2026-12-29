@@ -355,13 +355,13 @@ TypedNativeParameterAdditiveBranch<Native> native_additive_branch(
     // structural_flow_coordinate can only reinterpret matching independent
     // axes, so a symmetric-time point is never rescaled to a proper slab.
     auto composition_chart = point.domain();
-    const auto arguments = carried_flow_arguments<Native>(
+    auto arguments = carried_flow_arguments<Native, true>(
         previous, argument_domain, parameters, time_index, conditioning, &composition_chart);
-    check_precision(arguments);
-    const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
+    if (arguments.precision() != point.precision())
+        throw std::invalid_argument("Incompatible native additive argument precision");
     if (composition_chart == point.domain())
-        return {point, *native};
-    return {Native(composition_chart, point.models()), *native};
+        return {point, std::move(arguments)};
+    return {Native(composition_chart, point.models()), std::move(arguments)};
 }
 
 //! \brief Global composed branches before attaching any new proof radii.

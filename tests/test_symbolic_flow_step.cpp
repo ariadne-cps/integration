@@ -3897,10 +3897,23 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
             const auto* reference = dynamic_cast<const Model*>(expected.raw_pointer());
             const auto* result = dynamic_cast<const Model*>(actual.raw_pointer());
             ARIADNE_TESTING_REQUIRE(reference != nullptr && result != nullptr);
+            auto concrete_chart = local;
+            const auto concrete = carried_flow_arguments<Model, true>(
+                previous, local, parameters, time, nullptr, &concrete_chart);
+            ARIADNE_TESTING_PROVE(concrete_chart == expected_chart);
+            ARIADNE_TESTING_PROVE(concrete.domain() == reference->domain());
+            ARIADNE_TESTING_PROVE(concrete.precision() == precision);
+            ARIADNE_TESTING_REQUIRE(concrete.result_size() == reference->result_size());
             ARIADNE_TESTING_PROVE(result->domain() == reference->domain());
             ARIADNE_TESTING_PROVE(result->precision() == precision);
             ARIADNE_TESTING_REQUIRE(result->result_size() == reference->result_size());
             for (SizeType i = 0u; i != result->result_size(); ++i) {
+                ARIADNE_TESTING_PROVE(same(concrete.model(i).expansion(), reference->model(i).expansion()));
+                ARIADNE_TESTING_PROVE(concrete.model(i).error().raw() == reference->model(i).error().raw());
+                ARIADNE_TESTING_PROVE(concrete.model(i).sweeper().hard_degree_cap() ==
+                                      reference->model(i).sweeper().hard_degree_cap());
+                ARIADNE_TESTING_PROVE(concrete.model(i).sweeper().absolute_sweep_threshold() ==
+                                      reference->model(i).sweeper().absolute_sweep_threshold());
                 ARIADNE_TESTING_PROVE(same(result->model(i).expansion(), reference->model(i).expansion()));
                 ARIADNE_TESTING_PROVE(result->model(i).error().raw() == reference->model(i).error().raw());
                 ARIADNE_TESTING_PROVE(result->model(i).sweeper().hard_degree_cap() ==
