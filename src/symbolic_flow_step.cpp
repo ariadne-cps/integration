@@ -993,7 +993,7 @@ SymbolicTaylorState compose_coordinated_branch(
     }
     auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
     return IntegrationDetail::compose_with_allocated_accuracy(
-        outer, inner, *target, branch, tube ? suggestions.reach : suggestions.endpoint, tube);
+        outer, inner, *target, branch, tube ? suggestions.reach : suggestions.endpoint);
 }
 
 SymbolicTaylorState compose_coordinated_branch(
@@ -1009,7 +1009,7 @@ SymbolicTaylorState compose_coordinated_branch(
     auto& branch = tube ? record.reaches.emplace_back() : record.endpoint.emplace();
     return IntegrationDetail::compose_affine_with_allocated_accuracy(
         physical_output, centre, outer, inner, policy, *target, branch,
-        tube ? suggestions.reach : suggestions.endpoint);
+        tube ? suggestions.reach : suggestions.endpoint, tube);
 }
 
 void abstract_first_order_inputs(std::vector<SymbolicTaylorState>& reaches,
