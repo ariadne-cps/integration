@@ -5982,3 +5982,8 @@ Add a local matched affine interval/symbolic benchmark with and without actual t
 ### G4e — Scoped affine evidence experiment
 
 Add opt-in candidate composition interception at the common physical allocator for interval and symbolic Taylor states, including scoped corrections. One bounded certificate per policy, with guarded replay and capture on miss; ordinary remains default. Counters distinguish calls, captures, hits and misses. All physical allocation, acceptance and correction attachment remain unchanged. This first increment exposes an internal experiment scope; actual trajectory driver and measurement remain outstanding. No Function or dependency changes. Parent CI 18/18.
+
+
+### G4e — DP trajectory experiment driver
+
+Add a matched 16-step DP graded Picard trajectory driver for linear and quadratic fields, interval and symbolic affine continuation, with ordinary/capture/replay modes and seven rotated samples. Report actual allocator calls, captures, hits, misses, reach count and endpoint radius. Require complete fixed-duration steps and actual experiment activation. Local execution only; no speedup or generalization claimed.
