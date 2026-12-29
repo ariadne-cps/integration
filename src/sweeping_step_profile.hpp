@@ -14,7 +14,7 @@
 #include <cstddef>
 
 #include "algebra/sweeping_diagnostics.hpp"
-#include "function/taylor_composition_diagnostics.hpp"
+#include "function/taylor_composition_evidence.hpp"
 
 namespace Ariadne::IntegrationDetail {
 

@@ -5933,3 +5933,20 @@ quantitative speedup or a general performance guarantee. This supports
 migration for the reviewed common paths, not a characterization of
 inclusion performance or proof of bitwise or mathematical equivalence.
 Keep the raw archives local; no new numerical production changes.
+
+
+### 2026-12-29 — G4e dependency adoption and compatibility baseline
+
+Function-side G4a–G4d was functionally qualified at 7992629 (18/18).
+At the maintainer's explicit request, pin the newer Function main
+b89ee3fc5fa1ae6cd1fdb60cf2be1960e5a16bc8, whose sole change since that qualified tip is
+ss/geo propagation of the Numeric FloatMP performance campaign. The
+Function tip's CI is pending, not qualified at entry. The existing
+Integration baseline e028f160 was green (18/18). Verified the Foundation
+and Build gitlink chains required by CMake remain consistent with Tree;
+no unrelated submodule changes. Migrate the profile include to the renamed
+function/taylor_composition_evidence.hpp; keep temporary diagnostics.
+No replay activated yet, no change to numerical policy or workflows.
+Qualify the new Integration dependency baseline before G4e production
+adoption. Subsequent Function work on Bernstein is independent; keep this
+exact pin until an explicit dependency update. No local builds or timings.
