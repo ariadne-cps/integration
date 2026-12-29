@@ -5972,3 +5972,8 @@ machine. This measures native substitution, not full Picard trajectories,
 not generic analytic evaluation, not budgeted symbolic/interval transport.
 Those are distinct subsequent qualifications; no general API, production
 activation, speedup or G4 closure claimed. No dependency/workflow changes.
+
+
+### G4e — Budgeted composition cost discriminator
+
+Add a local matched affine interval/symbolic benchmark with and without actual threshold retries, 0/1/4/16 reuse opportunities and DP53 first, MP53/MP128 secondary. Compare ordinary, capture-only and guarded replay, checking physical reports and output quality. No production activation, Function changes or CI timing. End-to-end DP benefit remains the decision gate before generalization.
