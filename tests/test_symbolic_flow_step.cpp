@@ -3985,7 +3985,29 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
                 const auto reused = carried_state_observation_for_leaf(chart, domain, evidence,
                     [&]() { return carried_argument_observation(erased, chart, domain); });
                 ARIADNE_TESTING_PROVE(reused == direct);
+                const CarriedStateObservation observation{reused, domain};
+                const auto combined = carried_state_parameter_observation_with_parameters(
+                    erased, parameters, observation, nullptr);
+                ARIADNE_TESTING_PROVE(combined == carried_state_parameter_observation(erased, parameters, domain));
+                const auto conditioned = parameters.split(0u).first;
+                const auto combined_conditioned = carried_state_parameter_observation_with_parameters(
+                    erased, parameters, observation, &conditioned);
+                ARIADNE_TESTING_PROVE(combined_conditioned == product(direct, conditioned));
             }
+            // A conditioned state chart may have no persistent parameter axis.
+            const ValidatedVectorMultivariateFunctionPatch state_only(Model::identity(states, sweeper));
+            const auto state_range = carried_argument_observation(state_only, states, states);
+            const CarriedStateObservation state_observation{state_range, states};
+            const auto conditioned = parameters.split(0u).first;
+            ARIADNE_TESTING_PROVE(carried_state_parameter_observation_with_parameters(
+                state_only, parameters, state_observation, &conditioned) == product(state_range, conditioned));
+            // Fixed parameters must follow a split of their own axis as well.
+            const auto parameter_leaf = chart.split(1u).first;
+            const CarriedStateObservation parameter_observation{
+                carried_argument_observation(erased, chart, parameter_leaf), parameter_leaf};
+            ARIADNE_TESTING_PROVE(carried_state_parameter_observation_with_parameters(
+                erased, parameters, parameter_observation, nullptr) ==
+                carried_state_parameter_observation(erased, parameters, parameter_leaf));
         }
     }
 

@@ -466,10 +466,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_posteri
     };
     const OrdinaryAdditiveLayout layout{true, true, minimum, 64u, false};
     if constexpr (std::is_same_v<Raw, FloatDP>) {
-        const auto evaluate = [certify](const Candidate& candidate, const ExactBoxType& leaf,
+        const auto evaluate = [certify](const Candidate& candidate, const CarriedStateObservation& observation,
             const ExactBoxType* observed_parameters) {
             return certify(candidate, carried_state_parameter_observation_with_parameters(
-                candidate.mapping, candidate.evidence.parameters, leaf, observed_parameters));
+                candidate.mapping, candidate.evidence.parameters, observation, observed_parameters));
         };
         return make_ordinary_additive_producer<Candidate, Proof, Raw>(limit,
             prepare, evaluate, 1u, false, true, nullptr, layout);

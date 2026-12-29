@@ -177,7 +177,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
         const ExactBoxType* observed_parameters) {
         return evaluate_classical_series_leaf(this->bounder(), candidate, observation, observed_parameters);
     };
-    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate, ClassicalSeriesLeafEvidence, FloatDP, true>(
+    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate, ClassicalSeriesLeafEvidence, FloatDP>(
         limit, prepare, evaluate, 1u, false, true);
 }
 

@@ -1158,7 +1158,7 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail:
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters) {
     return evaluate_classical_series_leaf(bounder, candidate, CarriedStateObservation{
-        cast_exact_box(UpperBoxType(candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)))},
+        cast_exact_box(UpperBoxType(candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u))), leaf_domain},
         observed_parameters);
 }
 
@@ -1450,7 +1450,14 @@ IntegrationDetail::MPGradedSeriesStepCandidate IntegrationDetail::prepare_graded
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters) {
-    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf_domain);
+    return evaluate_graded_series_leaf(bounder, candidate, CarriedStateObservation{
+        carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf_domain), leaf_domain}, observed_parameters);
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_graded_series_leaf(
+    const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
+    const CarriedStateObservation& state_observation, const ExactBoxType* observed_parameters) {
+    const auto& observation = state_observation.states;
     const auto& chart = candidate.reference_chart;
     if (!definitely(subset(observation, chart.initial))) {
         throw std::invalid_argument("Graded SERIES observation outside the reference chart");
@@ -1673,7 +1680,7 @@ IntegrationDetail::evaluate_self_bounding_series_leaf(
     const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf,
     const ExactBoxType* observed_parameters) {
     return evaluate_self_bounding_series_leaf(candidate, CarriedStateObservation{
-        carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf)}, observed_parameters);
+        carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf), leaf}, observed_parameters);
 }
 
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence>

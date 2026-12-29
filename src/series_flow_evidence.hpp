@@ -324,6 +324,11 @@ std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
     const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
 
+//! \brief Use the common producer's already observed state enclosure.
+std::optional<ClassicalSeriesLeafEvidence> evaluate_graded_series_leaf(
+    const BounderInterface& bounder, const GradedSeriesStepCandidate& candidate,
+    const CarriedStateObservation& observation, const ExactBoxType* observed_parameters = nullptr);
+
 //! \brief Native MP direct graded SERIES candidate and its leaf proof.
 //! \details Original physical Procedure provenance is a separate capability.
 MPGradedSeriesStepCandidate prepare_graded_series_candidate(

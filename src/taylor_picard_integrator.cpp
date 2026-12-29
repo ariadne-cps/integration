@@ -459,7 +459,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
         const ExactBoxType* observed_parameters) {
         return evaluate_taylor_picard_leaf(this->bounder(), candidate, observation, observed_parameters);
     };
-    return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence, FloatDP, true>(
+    return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence, FloatDP>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate, 1u, false, true);
 }
 

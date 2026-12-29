@@ -711,9 +711,9 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_direct_
         return candidate;
     };
     if constexpr (std::is_same_v<Raw, FloatDP>) {
-        const auto evaluate = [&solver](const GradedSeriesStepCandidate& candidate, const ExactBoxType& leaf,
+        const auto evaluate = [&solver](const GradedSeriesStepCandidate& candidate, const CarriedStateObservation& observation,
             const ExactBoxType* observed_parameters) {
-            return evaluate_graded_series_leaf(solver.bounder(), candidate, leaf, observed_parameters);
+            return evaluate_graded_series_leaf(solver.bounder(), candidate, observation, observed_parameters);
         };
         return make_ordinary_additive_producer<GradedSeriesStepCandidate, ClassicalSeriesLeafEvidence>(limit,
             std::move(prepare), evaluate, candidate_count, false, true);
@@ -875,7 +875,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
                 const auto& chart = native.reference_chart;
                 const auto observation = [&]() {
                     if constexpr (std::is_same_v<Raw, FloatDP>)
-                        return carried_argument_observation(native.mapping, native.mapping.domain(), leaf_or_states);
+                        return leaf_or_states.states;
                     else
                         return enclosing_function_chart(leaf_or_states, chart.initial, precision);
                 }();
@@ -911,8 +911,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_graded_
         }, candidate.native);
     };
     if constexpr (std::is_same_v<Raw, FloatDP>) {
-        const auto certify = [evaluate](const Candidate& candidate, const ExactBoxType& leaf) {
-            return evaluate(candidate, leaf, static_cast<const ExactBoxType*>(nullptr));
+        const auto certify = [evaluate](const Candidate& candidate, const CarriedStateObservation& observation,
+            const ExactBoxType* observed_parameters) {
+            if (observed_parameters != nullptr)
+                throw std::logic_error("Native proof does not support conditioned observations");
+            return evaluate(candidate, observation, observed_parameters);
         };
         return make_ordinary_additive_producer<Candidate, Proof, Raw>(limit,
             prepare, certify, slots, false, true);

@@ -236,6 +236,7 @@ Observation carried_state_observation_for_leaf(const ExactBoxType& chart, const 
 //! observation of the carried map; the common producer owns that operation.
 struct CarriedStateObservation {
     ExactBoxType states;
+    ExactBoxType leaf;
 };
 
 //! \brief Check containment of the represented native outer interval in a DP chart.
@@ -425,15 +426,19 @@ inline ExactBoxType carried_state_parameter_observation(
 //! With no conditioning observation, retain the ordinary persistent-axis path.
 inline ExactBoxType carried_state_parameter_observation_with_parameters(
     const ValidatedVectorMultivariateFunctionPatch& mapping,
-    const ExactBoxType& parameters, const ExactBoxType& leaf,
+    const ExactBoxType& parameters, const CarriedStateObservation& observation,
     const ExactBoxType* observed_parameters) {
-    if (observed_parameters == nullptr)
-        return carried_state_parameter_observation(mapping, parameters, leaf);
+    if (observed_parameters == nullptr) {
+        return cast_exact_box(assemble_carried_state_parameter_range(
+            mapping, parameters, observation.leaf,
+            static_cast<const ValidatedVectorMultivariateFunctionPatch*>(nullptr),
+            dp, [](const auto& enclosure) { return UpperBoxType(enclosure); },
+            UpperBoxType(observation.states)));
+    }
     if (observed_parameters->dimension() != parameters.dimension() ||
         !definitely(subset(*observed_parameters, parameters)))
         throw std::invalid_argument("Conditioned parameter observation outside reference chart");
-    return product(carried_argument_observation(mapping, mapping.domain(), leaf),
-                   *observed_parameters);
+    return product(observation.states, *observed_parameters);
 }
 
 //! \brief Enclose native numerical evidence in an exact DP function domain.

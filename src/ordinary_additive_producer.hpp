@@ -81,8 +81,7 @@ struct OrdinaryAdditiveLayout {
 //! as its splitting_map() (a value-copy is sufficient). The full-chart
 //! Bernstein observation belongs to that mapping, not to the local flow.
 template<class NativeCandidate, class LeafEvidence,
-         class Raw = FloatDP, bool UseObservedState = false,
-         class PrepareNative, class EvaluateNative, class PreferredNative = std::nullptr_t>
+         class Raw = FloatDP, class PrepareNative, class EvaluateNative, class PreferredNative = std::nullptr_t>
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinary_additive_producer(
     const std::type_identity_t<std::optional<Raw>>& limit,
     PrepareNative prepare_native, EvaluateNative evaluate_native, SizeType candidate_count = 1u,
@@ -346,21 +345,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                 ? std::optional<ExactBoxType>(carried_conditioning_with_suffix_observation(*candidate.conditioning,
                       candidate.native_parameters, candidate.splitting_map().domain(), domain))
                 : std::nullopt;
-            // Explicit opt-in avoids instantiating unconstrained generic
-            // evaluators with an argument outside their numerical contract.
-            if constexpr (UseObservedState) {
-                const auto& mapping = candidate.splitting_map();
-                const auto chart = mapping.domain();
-                const CarriedStateObservation states{carried_state_observation_for_leaf(
-                    chart, domain, candidate.full_state_observation,
-                    [&]() { return carried_argument_observation(mapping, chart, domain); })};
-                return evaluate(states, observed ? &*observed : nullptr);
-            } else if constexpr (std::is_invocable_v<const EvaluateNative&, const NativeCandidate&, const ExactBoxType&, const ExactBoxType*>) {
-                return evaluate(domain, observed ? &*observed : nullptr);
-            } else {
-                if (observed) throw std::logic_error("Native proof does not support conditioned observations");
-                return evaluate(domain);
-            }
+            const auto& mapping = candidate.splitting_map();
+            const auto chart = mapping.domain();
+            const CarriedStateObservation states{carried_state_observation_for_leaf(
+                chart, domain, candidate.full_state_observation,
+                [&]() { return carried_argument_observation(mapping, chart, domain); }), domain};
+            return evaluate(states, observed ? &*observed : nullptr);
         } else {
             const auto& mapping = native_picard_model<Model>(candidate.splitting_map());
             const Model* conditioning = candidate.conditioning
