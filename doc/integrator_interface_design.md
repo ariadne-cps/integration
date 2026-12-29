@@ -5992,3 +5992,8 @@ Add a matched 16-step DP graded Picard trajectory driver for linear and quadrati
 ### G4e — Separate reach and endpoint evidence
 
 After zero hits in the first DP trajectory campaign, retain one certificate per branch and remainder policy. Classify misses as fixed-operand, budget or replay certification rejection. Keep the existing guarded fallback and physical acceptance. This is diagnostic, not production activation. No Function changes.
+
+
+### G4e — Primary recurrence opportunity measurement
+
+After zero affine replay hits even with separate reach and endpoint slots, measure the actual primary graded Picard recurrence instead. Opt-in timing of field composition (including join), count mandatory/refinement evaluations, unchanged consecutive point inputs and existing fixed-image skips. No replay or approximation of generic fields. DP trajectory driver compares uninstrumented and instrumented runs; unchanged-field time is only an optimistic upper bound, not a predicted speedup. No Function changes or CI timing.

@@ -28,6 +28,7 @@
 #ifndef ARIADNE_PICARD_FLOW_EVIDENCE_HPP
 #define ARIADNE_PICARD_FLOW_EVIDENCE_HPP
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <type_traits>
@@ -40,6 +41,20 @@
 #include "native_flow_chart.hpp"
 
 namespace Ariadne::IntegrationDetail {
+
+//! \brief Temporary measurement of actual primary recurrence evaluations.
+struct PicardRefinementMeasurement {
+    SizeType evaluations = 0u, refinement_evaluations = 0u, unchanged_points = 0u, skipped_fixed_images = 0u;
+    double field_us = 0.0, refinement_field_us = 0.0, unchanged_field_us = 0.0;
+    inline static thread_local PicardRefinementMeasurement* active = nullptr;
+    PicardRefinementMeasurement() : previous(active) { active = this; }
+    ~PicardRefinementMeasurement() { active = previous; }
+    PicardRefinementMeasurement(const PicardRefinementMeasurement&) = delete;
+    PicardRefinementMeasurement& operator=(const PicardRefinementMeasurement&) = delete;
+  private:
+    PicardRefinementMeasurement* previous;
+};
+
 
 template<class Model>
 using PicardRaw = RawFloat<typename Model::PrecisionType>;

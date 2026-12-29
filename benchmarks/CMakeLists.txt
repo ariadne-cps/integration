@@ -6,6 +6,7 @@ set(INTEGRATION_BENCHMARKS
     benchmark_taylor_composition_evidence
     benchmark_budgeted_composition_evidence
     benchmark_affine_evidence_trajectory
+    benchmark_picard_refinement_measurement
     benchmark_p8_integrators
     benchmark_euler_bounding
     benchmark_p3_integrators

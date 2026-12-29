@@ -365,9 +365,24 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
     const auto supplied_seed = picard_supplied_seed<Model>(chart, precision);
     const RangeBox seed = supplied_seed ? *supplied_seed : RangeBox(UpperBoxType(chart.initial), precision);
     FlowStepModelType phi = factory.create_constants(wide_domain, Vector<ValidatedNumber>(cast_singleton(seed)));
-    const auto update = [&](bool check_fixed_image = false) {
+    const auto update = [&](bool check_fixed_image = false, bool refinement = false, bool unchanged = false) {
         AffineProfileTimer recurrence_timer(AffineProfileStage::SeriesRecurrence);
+        auto* measurement = PicardRefinementMeasurement::active;
+        const auto started = measurement ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         auto fphi = compose(field, join(phi, ta));
+        if (measurement) {
+            const double elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now()-started).count();
+            ++measurement->evaluations;
+            measurement->field_us += elapsed;
+            if (refinement) {
+                ++measurement->refinement_evaluations;
+                measurement->refinement_field_us += elapsed;
+                if (unchanged) {
+                    ++measurement->unchanged_points;
+                    measurement->unchanged_field_us += elapsed;
+                }
+            }
+        }
         auto next = antiderivative(fphi, n) + phi0;
         // Test the full native tube before releasing the input, without a
         // point-model copy or a separate allocation of component radii.
@@ -400,13 +415,16 @@ IntegrationDetail::TypedGradedPicardStepCandidate<Model> prepare_graded_picard_c
         // recurrence and its stopping rule, but do not compose/integrate again.
         // Equal polynomials with different errors are NOT sufficient here.
         if (fixed_image) {
+            if (auto* measurement = PicardRefinementMeasurement::active) ++measurement->skipped_fixed_images;
             auto radii = native_update_radii.back();
             previous.push_back(point);
             native_update_radii.push_back(std::move(radii));
             return;
         }
         const auto& input_radii = native_update_radii.empty() ? trial_radii : native_update_radii.back();
-        update();
+        const bool unchanged = PicardRefinementMeasurement::active && !previous.empty() &&
+            IntegrationDetail::same_picard_model(previous.back(), point);
+        update(false, true, unchanged);
         auto output_radii = picard_component_radii(native_picard_model<Model>(phi));
         bool equal_radii = input_radii.size() == output_radii.size();
         for (SizeType i = 0u; equal_radii && i != output_radii.size(); ++i)
