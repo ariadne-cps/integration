@@ -332,7 +332,8 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
     unsigned steps, const Oracle& oracle) {
     std::vector<Trial> trials;
     const auto selected = [&](const char* path) {
-        return selected_path == "all" || selected_path == path;
+        return selected_path == "all" || selected_path == path ||
+            (selected_path == "paired_dp" && std::string(path) != "common_mp");
     };
     const bool capped = policy == "interval-capped";
     if ((policy == "interval" || capped) && selected("legacy_dp")) trials.emplace_back("legacy_dp", 53u, prototype);
@@ -403,8 +404,13 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
                 const auto start = Clock::now();
                 for (unsigned r = 0u; r != repetitions; ++r) trial.result = run(trial);
                 const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now()-start).count();
-                trial.timings.push_back(elapsed / repetitions);
+                const double sample = elapsed / repetitions;
+                trial.timings.push_back(sample);
                 check(trial); // outside the measured region
+                std::cerr << "# timing-sample method=" << method << " workload=" << workload
+                          << " policy=" << policy << " path=" << trial.path << " bits=" << trial.bits
+                          << " round=" << round+1u << " trajectory_us=" << std::setprecision(17) << sample
+                          << " endpoint_error=" << trial.endpoint_error << std::endl;
             });
         }
     }
@@ -424,7 +430,9 @@ void compare(const char* method, const IntegratorBase& prototype, const char* wo
                     throw std::runtime_error("Profile changed the endpoint model error");
                 for (std::size_t k = 0u; k != phase_profile.stage_count; ++k) {
                     const auto& measurement = phase_profile.measurements[k];
-                    if (measurement.calls == 0u) continue;
+                    // Keep the zero counts: they distinguish the absence of
+                    // expensive lazy Picard evidence from an omitted stage.
+                    if (measurement.calls == 0u && selected_path != "paired_dp") continue;
                     std::cerr << "# profile-stage="
                               << IntegrationDetail::affine_profile_stage_name(static_cast<IntegrationDetail::AffineProfileStage>(k))
                               << " calls=" << measurement.calls << " inclusive_us=" << measurement.seconds*1e6 << std::endl;
@@ -498,9 +506,10 @@ int main(int argc, char** argv) {
         (precision != "primary" && precision != "extended") ||
         (workload != "all" && workload != "scalar" && workload != "coupled") ||
         (selected_path != "all" && selected_path != "legacy_dp" && selected_path != "common_dp" &&
-            selected_path != "common_mp") || (selected_path == "legacy_dp" && policy != "interval" && policy != "interval-capped")) {
+            selected_path != "common_mp" && selected_path != "paired_dp") ||
+        ((selected_path == "legacy_dp" || selected_path == "paired_dp") && policy != "interval" && policy != "interval-capped")) {
         std::cerr << "Usage: benchmark_p8_integrators [interval|interval-capped|symbolic|translate|symbolic-translate] "
-                     "[primary|extended] [all|scalar|coupled] [all|method] [all|legacy_dp|common_dp|common_mp] [profile]\n";
+                     "[primary|extended] [all|scalar|coupled] [all|method] [all|paired_dp|legacy_dp|common_dp|common_mp] [profile]\n";
         return 2;
     }
     std::cout << std::setprecision(17)
