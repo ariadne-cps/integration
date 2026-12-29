@@ -102,7 +102,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
     static_assert(std::is_same_v<Raw, RawFloat<typename Model::PrecisionType>>);
     struct SeriesCandidate {
         NativeCandidate native;
-        Maps local;
+        std::shared_ptr<const Maps> local;
         // Only a genuinely composed interval map needs separate storage.
         std::optional<Maps> composed;
         std::shared_ptr<const Composition> interval_composition;
@@ -121,7 +121,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         // Exact full-chart Bernstein depth-zero observation retained during
         // proposal generation; absent for fresh requests.
         std::optional<StateObservation> full_state_observation;
-        const Maps& carried() const { return composed ? *composed : local; }
+        const Maps& carried() const { return composed ? *composed : *local; }
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
@@ -216,7 +216,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             // A method can supply certified reference slabs and its own
             // independently generated endpoint, or a single immutable point.
             // Forward restriction, composition and acceptance remain common.
-            auto local = [&]() -> Maps {
+            auto local_value = [&]() -> Maps {
                 if constexpr (requires { native->native_maps(); }) {
                     return native->native_maps();
                 } else {
@@ -230,12 +230,13 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     return {std::move(reaches), std::move(endpoint)};
                 }
             }();
+            auto local = std::make_shared<const Maps>(std::move(local_value));
             const auto composition = [&]() -> std::shared_ptr<const Composition> {
                 if (!request.has_initial_mapping() || symbolic) return nullptr;
                 std::vector<TypedNativeParameterAdditiveBranch<Model>> branches;
                 if constexpr (requires { native->native_maps(); }) {
-                    branches.reserve(local.reaches.size());
-                    for (const auto& slab : local.reaches)
+                    branches.reserve(local->reaches.size());
+                    for (const auto& slab : local->reaches)
                         branches.push_back(native_additive_branch(slab, mapping, parameters, time_index,
                             slab.domain()[time_index], request.conditioning()));
                 } else {
@@ -243,7 +244,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                         parameters, time_index, forward_time, request.conditioning()));
                 }
                 return std::make_shared<const Composition>(Composition{
-                    std::move(branches), native_additive_branch(local.endpoint, mapping, parameters,
+                    std::move(branches), native_additive_branch(local->endpoint, mapping, parameters,
                         std::nullopt, std::nullopt, request.conditioning())});
             }();
             auto composed = composition ? std::optional<Maps>(prepare_native_additive_maps(*composition)) : std::nullopt;
@@ -272,7 +273,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             local_timer.stop();
             if (!proof) return std::nullopt;
             const Envelope correction = ordinary_native_correction<Raw>(*proof);
-            auto local_error = typed_native_additive_error_envelope(candidate.local, correction);
+            auto local_error = typed_native_additive_error_envelope(*candidate.local, correction);
             if (!local_error) return std::nullopt;
             // Without composition the carried and local maps are identical.
             // Preserve both reported envelopes, but evaluate the arithmetic once.
@@ -298,8 +299,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     return enclosure;
                 };
                 const auto& chart = candidate.reference_chart;
-                for (SizeType i = 0u; i != candidate.local.reaches.size(); ++i) {
-                    const auto local_tube = checked_range(candidate.local.reaches[i], local_error->reach[i]);
+                for (SizeType i = 0u; i != candidate.local->reaches.size(); ++i) {
+                    const auto local_tube = checked_range(candidate.local->reaches[i], local_error->reach[i]);
                     if (!local_tube) return std::nullopt;
                     if (!chart.supplied_bound_is_existence_evidence) {
                         if constexpr (std::is_same_v<Raw, FloatDP>) {
@@ -314,7 +315,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     if (candidate.composed && carried_error && !checked_range(candidate.composed->reaches[i], carried_error->reach[i]))
                         return std::nullopt;
                 }
-                if (!checked_range(candidate.local.endpoint, local_error->endpoint) ||
+                if (!checked_range(candidate.local->endpoint, local_error->endpoint) ||
                     (candidate.composed && carried_error && !checked_range(candidate.composed->endpoint, carried_error->endpoint)))
                     return std::nullopt;
             }
@@ -374,12 +375,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             [](const Proof& proof) { return ordinary_native_correction<Raw>(proof.native); });
         if (candidate.symbolic) {
             if constexpr (std::is_same_v<Raw, FloatDP>)
-                return PreparedSymbolicComposition::assemble(candidate.local, correction, *candidate.symbolic,
+                return PreparedSymbolicComposition::assemble(*candidate.local, correction, *candidate.symbolic,
                     candidate.conditioning ? &*candidate.conditioning : nullptr,
                     candidate.initial_time, candidate.time_step(), candidate.native_time_index,
                     candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset, output_compression);
             else
-                return PreparedSymbolicComposition::assemble_native<Raw>(candidate.local, correction, *candidate.symbolic,
+                return PreparedSymbolicComposition::assemble_native<Raw>(*candidate.local, correction, *candidate.symbolic,
                     candidate.conditioning ? &*candidate.conditioning : nullptr,
                     candidate.initial_time, candidate.time_step(), candidate.native_time_index,
                     candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset, output_compression);

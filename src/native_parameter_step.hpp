@@ -169,8 +169,8 @@ void validate_native_step_precision(const TypedNativeParameterStepMaps<Raw>& map
             validate_native_mp_step_patch_precision(reach, precision);
         if (maps.fresh) {
             const auto& fresh = *maps.fresh;
-            check_model(fresh.points.endpoint);
-            for (const auto& reach : fresh.points.reaches) check_model(reach);
+            check_model(fresh.points->endpoint);
+            for (const auto& reach : fresh.points->reaches) check_model(reach);
             (void)typed_native_parameter_errors_fit(fresh.correction, std::nullopt);
             if (fresh.correction.endpoint.front().precision() != precision)
                 throw std::logic_error("Incompatible fresh correction precision");

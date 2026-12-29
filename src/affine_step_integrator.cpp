@@ -1398,7 +1398,7 @@ ValidatedIntegrationStep IntegratorBase::_affine_step_native(
             auto seed = section_endpoint
                 ? ValidatedVectorMultivariateFunctionPatch(fresh_physical->points.endpoint)
                 : reconstruct_native_affine_patch<Raw>(
-                    ValidatedVectorMultivariateFunctionPatch(fresh.points.endpoint), centre, linear_map, patch_factory);
+                    ValidatedVectorMultivariateFunctionPatch(fresh.points->endpoint), centre, linear_map, patch_factory);
             if (!section_endpoint)
                 restore_native_local_stationary_components<Raw>(seed, stationary, centre, linear_map, patch_factory);
             if (state.has_physical_mapping())

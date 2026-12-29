@@ -538,7 +538,7 @@ ValidatedIntegrationStep IntegrationDetail::complete_prepared_interval_compositi
     const auto& targets = coordinated.configuration.targets;
     if (operands.reaches.size() != tentative.reach_models().size() ||
         operands.reaches.size() != fresh.correction.reach.size() ||
-        !typed_native_additive_error_envelope(fresh.points, fresh.correction) ||
+        !typed_native_additive_error_envelope(*fresh.points, fresh.correction) ||
         !tentative.reach_time_index())
         throw std::logic_error("Inconsistent prepared interval branch evidence");
     // A stationary physical row is the original carried map, not an

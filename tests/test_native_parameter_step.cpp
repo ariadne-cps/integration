@@ -4446,8 +4446,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
             ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->maximum_depth(), 1u);
             ARIADNE_TESTING_EXPECT_EQUAL(tentative.evolve_model().domain(), chart);
-            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.endpoint.argument_size(), 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.reaches.size(), tentative.reach_models().size());
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points->endpoint.argument_size(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points->reaches.size(), tentative.reach_models().size());
             const auto errors = prepared_affine_fresh_errors(fresh, frame, factory);
             ARIADNE_TESTING_REQUIRE(errors.has_value());
             return native_parameter_errors_fit(*errors, FloatDP(ExactDouble(1e-6), dp));
@@ -7068,6 +7068,11 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
             assemble_native_additive_maps(maps, malformed, StepSizeType(0u), 1u, false,
                 ExactBoxType(0u), StepSizeType(0u)));
+        const auto shared_points = std::make_shared<const NativeParameterAdditiveMaps>(maps);
+        const auto retained = retain_native_fresh_evidence(corrected, shared_points, errors);
+        ARIADNE_TESTING_REQUIRE(retained.fresh != nullptr);
+        ARIADNE_TESTING_PROVE(retained.fresh->points == shared_points);
+        ARIADNE_TESTING_PROVE(retained.fresh->points->endpoint.error().raw() == maps.endpoint.error().raw());
     }
 
     //! \brief Both Picard variants retain global proposal data at factory precision.
@@ -9338,7 +9343,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     const auto result = NumericalProducerTestAccess::accept_mp_prepared(*solver, prepared, limit,
                         [&](ValidatedIntegrationStep&, const TypedNativeParameterFreshEvidence<FloatMP>& fresh) {
                             ++completions;
-                            const auto properties = fresh.points.endpoint.properties();
+                            const auto properties = fresh.points->endpoint.properties();
                             ARIADNE_TESTING_EXPECT_EQUAL(properties.precision(), precision);
                             const auto parameter = threshold ? properties.absolute_sweep_threshold()
                                 : properties.ordinary_sweep_budget();
@@ -10759,7 +10764,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 }
                 const auto maps = producer->assemble(*accepted.candidate.value, accepted.certificates);
                 ARIADNE_TESTING_REQUIRE(maps.fresh != nullptr);
-                ARIADNE_TESTING_EXPECT_EQUAL(maps.fresh->points.endpoint.precision(), precision);
+                ARIADNE_TESTING_EXPECT_EQUAL(maps.fresh->points->endpoint.precision(), precision);
                 ARIADNE_TESTING_EXPECT_EQUAL(maps.fresh->correction.endpoint[0u].precision(), precision);
                 ARIADNE_TESTING_REQUIRE(maps.fresh->interval_composition != nullptr);
                 const auto& operands = *maps.fresh->interval_composition;
@@ -11214,8 +11219,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_REQUIRE(compressed->symbolic != nullptr && compressed->fresh != nullptr);
             ARIADNE_TESTING_PROVE(!compressed->fresh->interval_composition);
             ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->correction.endpoint[0u], small);
-            ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->points.endpoint.model(0u).number_of_terms(), 1u);
-            ARIADNE_TESTING_EXPECT_EQUAL(fresh->points.endpoint.model(0u).number_of_terms(), 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->points->endpoint.model(0u).number_of_terms(), 1u);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh->points->endpoint.model(0u).number_of_terms(), 2u);
             const auto result = materialize_native_step_maps(h, *compressed);
             const auto* flow = result.native_symbolic_continuation<FloatMP>();
             ARIADNE_TESTING_REQUIRE(flow != nullptr);
@@ -11299,8 +11304,8 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_REQUIRE(compressed.has_value());
         ARIADNE_TESTING_REQUIRE(compressed->fresh != nullptr);
         ARIADNE_TESTING_REQUIRE(compressed->fresh->interval_composition != nullptr);
-        ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->points.endpoint.model(0u).number_of_terms(), 1u);
-        ARIADNE_TESTING_EXPECT_EQUAL(fresh->points.endpoint.model(0u).number_of_terms(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(compressed->fresh->points->endpoint.model(0u).number_of_terms(), 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(fresh->points->endpoint.model(0u).number_of_terms(), 2u);
         const auto result = materialize_native_step_maps(h, *compressed);
         // Reject the actual compressed operands at downstream completion.
         // Retry the untouched original representation, not a new covering.
@@ -11543,7 +11548,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.domain(), chart);
             ARIADNE_TESTING_EXPECT_EQUAL(points.reaches[0u].domain(), reach.domain());
             ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), FloatMP(0.0625_x, precision));
-            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points.endpoint.model(0u).error().raw(), arithmetic);
+            ARIADNE_TESTING_EXPECT_EQUAL(fresh.points->endpoint.model(0u).error().raw(), arithmetic);
             const auto assembled = assemble_typed_native_additive_maps(points, correction,
                 StepSizeType(0u), 2u, false, ExactBoxType(0u), StepSizeType(0u));
             const auto* native = dynamic_cast<const M*>(assembled.endpoint.raw_pointer());
@@ -11569,7 +11574,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             // Complete the already certified carried maps, retaining native
             // bounds and all time metadata. The stationary second row of
             // this identity-flow fixture is restored from its original map.
-            auto local_maps = assemble_typed_native_additive_maps(fresh.points, fresh.correction,
+            auto local_maps = assemble_typed_native_additive_maps(*fresh.points, fresh.correction,
                 StepSizeType(0u), 2u, false, ExactBoxType(0u), StepSizeType(0u));
             const auto local = materialize_native_step_maps(h, local_maps);
             const auto physical = reconstruct_native_affine_step<FloatMP>(local, centre, matrix, factory);

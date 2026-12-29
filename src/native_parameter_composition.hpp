@@ -383,7 +383,7 @@ struct TypedNativeParameterAdditiveMaps {
 template<class Raw>
 struct TypedNativeParameterFreshEvidence {
     using Model = VectorScaledFunctionPatch<TaylorModel<ValidatedTag, Raw>>;
-    TypedNativeParameterAdditiveMaps<Model> points;
+    std::shared_ptr<const TypedNativeParameterAdditiveMaps<Model>> points;
     TypedNativeParameterErrorEnvelope<Raw> correction;
     // The carried symbolic tube always appends time last, which need
     // not be the native point's time argument. Retain the native index
@@ -395,6 +395,28 @@ struct TypedNativeParameterFreshEvidence {
     // Opt in only when the carried operands use these very same native
     // points, possibly on a structurally normalized interval domain.
     std::optional<TypedNativeParameterOutputCompression<Raw>> output_compression = std::nullopt;
+
+    TypedNativeParameterFreshEvidence(
+        TypedNativeParameterAdditiveMaps<Model> point_maps,
+        TypedNativeParameterErrorEnvelope<Raw> corrections,
+        std::optional<SizeType> native_time_index = std::nullopt,
+        std::shared_ptr<const TypedNativeParameterAdditiveComposition<Model>> composition = nullptr,
+        std::optional<TypedNativeParameterOutputCompression<Raw>> compression = std::nullopt)
+        : points(std::make_shared<const TypedNativeParameterAdditiveMaps<Model>>(std::move(point_maps))),
+          correction(std::move(corrections)), symbolic_native_time_index(native_time_index),
+          interval_composition(std::move(composition)), output_compression(std::move(compression)) { }
+
+    TypedNativeParameterFreshEvidence(
+        std::shared_ptr<const TypedNativeParameterAdditiveMaps<Model>> point_maps,
+        TypedNativeParameterErrorEnvelope<Raw> corrections,
+        std::optional<SizeType> native_time_index = std::nullopt,
+        std::shared_ptr<const TypedNativeParameterAdditiveComposition<Model>> composition = nullptr,
+        std::optional<TypedNativeParameterOutputCompression<Raw>> compression = std::nullopt)
+        : points(std::move(point_maps)), correction(std::move(corrections)),
+          symbolic_native_time_index(native_time_index), interval_composition(std::move(composition)),
+          output_compression(std::move(compression)) {
+        if (!points) throw std::invalid_argument("Missing immutable fresh native points");
+    }
 };
 
 //! \brief Retain the same fresh proof alongside the assembled carried maps.
@@ -403,17 +425,44 @@ struct TypedNativeParameterFreshEvidence {
 template<class Raw>
 TypedNativeParameterStepMaps<Raw> retain_native_fresh_evidence(
     TypedNativeParameterStepMaps<Raw> maps,
+    std::shared_ptr<const TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>> points,
+    const std::type_identity_t<TypedNativeParameterErrorEnvelope<Raw>>& correction,
+    std::optional<SizeType> symbolic_native_time_index = std::nullopt,
+    std::type_identity_t<std::shared_ptr<const TypedNativeParameterAdditiveComposition<typename TypedNativeParameterFreshEvidence<Raw>::Model>>> interval_composition = nullptr,
+    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt) {
+    if (!points) throw std::invalid_argument("Missing immutable fresh native points");
+    if (interval_composition && interval_composition->reaches.size() != points->reaches.size())
+        throw std::logic_error("Inconsistent native interval composition evidence");
+    maps.fresh = std::make_shared<const TypedNativeParameterFreshEvidence<Raw>>(
+        TypedNativeParameterFreshEvidence<Raw>{std::move(points), correction, symbolic_native_time_index,
+            std::move(interval_composition), std::move(output_compression)});
+    return maps;
+}
+
+template<class Raw>
+TypedNativeParameterStepMaps<Raw> retain_native_fresh_evidence(
+    TypedNativeParameterStepMaps<Raw> maps,
     const TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>& points,
     const std::type_identity_t<TypedNativeParameterErrorEnvelope<Raw>>& correction,
     std::optional<SizeType> symbolic_native_time_index = std::nullopt,
     std::type_identity_t<std::shared_ptr<const TypedNativeParameterAdditiveComposition<typename TypedNativeParameterFreshEvidence<Raw>::Model>>> interval_composition = nullptr,
     std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt) {
-    if (interval_composition && interval_composition->reaches.size() != points.reaches.size())
-        throw std::logic_error("Inconsistent native interval composition evidence");
-    maps.fresh = std::make_shared<const TypedNativeParameterFreshEvidence<Raw>>(
-        TypedNativeParameterFreshEvidence<Raw>{points, correction, symbolic_native_time_index,
-            std::move(interval_composition), std::move(output_compression)});
-    return maps;
+    using Maps = TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>;
+    return retain_native_fresh_evidence(std::move(maps), std::make_shared<const Maps>(points), correction,
+        symbolic_native_time_index, std::move(interval_composition), std::move(output_compression));
+}
+
+template<class Raw>
+TypedNativeParameterStepMaps<Raw> retain_native_fresh_evidence(
+    TypedNativeParameterStepMaps<Raw> maps,
+    TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>&& points,
+    const std::type_identity_t<TypedNativeParameterErrorEnvelope<Raw>>& correction,
+    std::optional<SizeType> symbolic_native_time_index = std::nullopt,
+    std::type_identity_t<std::shared_ptr<const TypedNativeParameterAdditiveComposition<typename TypedNativeParameterFreshEvidence<Raw>::Model>>> interval_composition = nullptr,
+    std::type_identity_t<std::optional<TypedNativeParameterOutputCompression<Raw>>> output_compression = std::nullopt) {
+    using Maps = TypedNativeParameterAdditiveMaps<typename TypedNativeParameterFreshEvidence<Raw>::Model>;
+    return retain_native_fresh_evidence(std::move(maps), std::make_shared<const Maps>(std::move(points)), correction,
+        symbolic_native_time_index, std::move(interval_composition), std::move(output_compression));
 }
 
 //! \brief Compose one global native branch, retaining validated arithmetic.
@@ -551,9 +600,9 @@ std::optional<std::pair<
     TypedNativeParameterErrorEnvelope<Raw>>> reconstruct_native_affine_fresh(
     const TypedNativeParameterFreshEvidence<Raw>& fresh, const Matrix<Raw>& matrix,
     const Transform& transform, const Vector<Bool>* stationary = nullptr) {
-    if (!typed_native_additive_error_envelope(fresh.points, fresh.correction))
+    if (!typed_native_additive_error_envelope(*fresh.points, fresh.correction))
         return std::nullopt;
-    const auto precision = fresh.points.endpoint.precision();
+    const auto precision = fresh.points->endpoint.precision();
     const SizeType n = matrix.row_size();
     if (matrix.column_size() != fresh.correction.endpoint.size() ||
         matrix.zero_element().precision() != precision ||
@@ -590,10 +639,10 @@ std::optional<std::pair<
         }
         return mapped;
     };
-    TypedNativeParameterAdditiveMaps<Model> points{{}, checked_transform(fresh.points.endpoint)};
+    TypedNativeParameterAdditiveMaps<Model> points{{}, checked_transform(fresh.points->endpoint)};
     TypedNativeParameterErrorEnvelope<Raw> correction{{}, transport(fresh.correction.endpoint)};
-    for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab) {
-        points.reaches.push_back(checked_transform(fresh.points.reaches[slab]));
+    for (SizeType slab = 0u; slab != fresh.points->reaches.size(); ++slab) {
+        points.reaches.push_back(checked_transform(fresh.points->reaches[slab]));
         correction.reach.push_back(transport(fresh.correction.reach[slab]));
     }
     const auto finite = [&](const std::vector<Raw>& radii) {
@@ -813,16 +862,16 @@ std::optional<TypedNativeParameterStepMaps<Raw>> compressed_native_output_maps(
     using Native = typename TypedNativeParameterFreshEvidence<Raw>::Model;
     using Branch = TypedNativeParameterAdditiveBranch<Native>;
     using Composition = TypedNativeParameterAdditiveComposition<Native>;
-    if (symbolic != nullptr && symbolic->precision() != fresh.points.endpoint.precision())
+    if (symbolic != nullptr && symbolic->precision() != fresh.points->endpoint.precision())
         throw std::invalid_argument("Incompatible native symbolic compression precision");
     if (original.has_symbolic_continuation() != (symbolic != nullptr) ||
         fresh.symbolic_native_time_index.has_value() != (symbolic != nullptr) ||
         (symbolic != nullptr && fresh.interval_composition))
         throw std::logic_error("Inconsistent native compression representation");
     const auto& policy = *fresh.output_compression;
-    auto points = compress_native_additive_points(fresh.points, fresh.correction, policy.threshold, policy.limit);
+    auto points = compress_native_additive_points(*fresh.points, fresh.correction, policy.threshold, policy.limit);
     if (!points) return std::nullopt;
-    const auto precision = fresh.points.endpoint.precision();
+    const auto precision = fresh.points->endpoint.precision();
     const auto finite_and_bounded = [&](const ValidatedVectorMultivariateFunctionPatch& patch) {
         const auto* model = dynamic_cast<const Native*>(patch.raw_pointer());
         if (model == nullptr || model->precision() != precision)

@@ -634,8 +634,8 @@ ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complet
     using Flow = TypedSymbolicTaylorFlowStep<Raw>;
     const auto* original = tentative.native_symbolic_continuation<Raw>();
     if (original == nullptr || !fresh.symbolic_native_time_index || fresh.interval_composition ||
-        !typed_native_additive_error_envelope(fresh.points, fresh.correction) ||
-        fresh.points.reaches.size() != original->reach_models().size() ||
+        !typed_native_additive_error_envelope(*fresh.points, fresh.correction) ||
+        fresh.points->reaches.size() != original->reach_models().size() ||
         !definitely(previous.domain() == original->evolve_model().domain())) {
         throw std::logic_error("Inconsistent prepared symbolic composition evidence");
     }
@@ -661,11 +661,11 @@ ValidatedIntegrationStep IntegrationDetail::PreparedSymbolicComposition::complet
         return result;
     };
     std::vector<State> reaches;
-    reaches.reserve(fresh.points.reaches.size());
-    for (SizeType i = 0u; i != fresh.points.reaches.size(); ++i)
-        reaches.push_back(controlled(fresh.points.reaches[i], fresh.symbolic_native_time_index,
+    reaches.reserve(fresh.points->reaches.size());
+    for (SizeType i = 0u; i != fresh.points->reaches.size(); ++i)
+        reaches.push_back(controlled(fresh.points->reaches[i], fresh.symbolic_native_time_index,
             fresh.correction.reach[i], original->reach_models()[i]));
-    auto endpoint = controlled(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint,
+    auto endpoint = controlled(fresh.points->endpoint, std::nullopt, fresh.correction.endpoint,
                                original->evolve_model());
     auto symbolic = std::make_shared<const Flow>(
         Flow::from_certified_branches(std::move(reaches), std::move(endpoint), original->initial_time(),
@@ -825,17 +825,17 @@ TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition:
         local.precision() != original.precision() ||
         preparation.exposed.precision() != original.precision() ||
         preparation.normalized.precision() != original.precision() ||
-        fresh.points.endpoint.precision() != original.precision() ||
+        fresh.points->endpoint.precision() != original.precision() ||
         !definitely(original.domain() == frame.parameter_domain()) ||
         !fresh.symbolic_native_time_index ||
-        fresh.points.reaches.size() != local.reach_models().size() ||
-        !typed_native_additive_error_envelope(fresh.points, fresh.correction)) {
+        fresh.points->reaches.size() != local.reach_models().size() ||
+        !typed_native_additive_error_envelope(*fresh.points, fresh.correction)) {
         throw std::invalid_argument("Invalid stationary symbolic reconstruction evidence");
     }
     if (physical_section_point != nullptr &&
         (coordinated != nullptr || conditioning != nullptr || local.has_explicit_time() ||
-         native_parameters.dimension() != 0u || fresh.points.reaches.size() != 1u ||
-         !definitely(physical_section_point->domain() == fresh.points.endpoint.domain()) ||
+         native_parameters.dimension() != 0u || fresh.points->reaches.size() != 1u ||
+         !definitely(physical_section_point->domain() == fresh.points->endpoint.domain()) ||
          physical_section_point->result_size() != n ||
          physical_section_point->precision() != original.precision())) {
         throw std::invalid_argument("Invalid prepared symbolic physical section");
@@ -936,13 +936,13 @@ TypedSymbolicTaylorFlowStep<Raw> IntegrationDetail::PreparedSymbolicComposition:
         return restored;
     };
     std::vector<State> reaches;
-    reaches.reserve(fresh.points.reaches.size());
-    for (SizeType slab = 0u; slab != fresh.points.reaches.size(); ++slab)
-        reaches.push_back(branch(fresh.points.reaches[slab], fresh.symbolic_native_time_index,
+    reaches.reserve(fresh.points->reaches.size());
+    for (SizeType slab = 0u; slab != fresh.points->reaches.size(); ++slab)
+        reaches.push_back(branch(fresh.points->reaches[slab], fresh.symbolic_native_time_index,
             fresh.correction.reach[slab], local.reach_models()[slab]));
     auto endpoint = physical_section_point != nullptr
         ? branch(*physical_section_point, std::nullopt, fresh.correction.reach.front(), local.evolve_model(), true)
-        : branch(fresh.points.endpoint, std::nullopt, fresh.correction.endpoint, local.evolve_model());
+        : branch(fresh.points->endpoint, std::nullopt, fresh.correction.endpoint, local.evolve_model());
     return Flow::from_certified_branches(std::move(reaches), std::move(endpoint),
         local.initial_time(), local.time_step(), local.reach_time_offset(),
         local.has_explicit_time(), local.constant_parameter_domain());
