@@ -8,7 +8,6 @@
 #include <optional>
 #include <stdexcept>
 #include <vector>
-#include "../src/coordinated_accuracy_controller.hpp"
 #include "../src/picard_flow_evidence.hpp"
 #include "../src/numerical_producer.hpp"
 #include "integration/integrator.hpp"
@@ -44,11 +43,6 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
     solver.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.03125));
     if (symbolic) solver.set_remainder_policy(SymbolicRemainderPolicy(16u));
     else solver.set_remainder_policy(IntervalRemainderPolicy{});
-    const std::vector<FloatDP> targets{FloatDP(0.015625_x, dp)};
-    const CoordinatedAccuracyConfiguration settings{
-        CoordinatedAccuracyTargets{targets, targets}, 1u, true,
-        CoordinatedDurationConfiguration{h, 2u}, std::nullopt, true};
-    CoordinatedAccuracyController controller(settings);
     std::optional<ValidatedIntegrationStep> previous;
     std::optional<Experiment> experiment;
     Observation result;
@@ -57,8 +51,8 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
     for (unsigned k=0u; k!=16u; ++k) {
         const auto request = previous ? ValidatedIntegrationRequest(field,*previous,suggest(h))
                                       : ValidatedIntegrationRequest(field,mapping,suggest(h));
-        auto step = controller.step(solver,request);
-        if (!controller.last_attempt().accepted || step.time_step()!=h || !step.has_reach_models())
+        auto step = solver.step(request);
+        if (step.time_step()!=h || !step.has_reach_models())
             throw std::runtime_error("Incomplete matched trajectory");
         result.patches += step.reach_models().size();
         previous.emplace(std::move(step));
