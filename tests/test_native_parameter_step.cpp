@@ -7050,9 +7050,24 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(native_test_error(corrected.reaches[1u]) == FloatDP(0.125_x, dp));
         ARIADNE_TESTING_PROVE(native_test_error(corrected.endpoint) == FloatDP(0.25_x, dp));
         ARIADNE_TESTING_PROVE(maps.endpoint.error().raw() == FloatDP(0.125_x, dp));
+        ARIADNE_TESTING_PROVE(maps.reaches[0u].error().raw() == FloatDP(0.03125_x, dp));
+        ARIADNE_TESTING_PROVE(maps.reaches[1u].error().raw() == FloatDP(0.0625_x, dp));
+        for (SizeType i = 0u; i != maps.reaches.size(); ++i) {
+            const auto* model = dynamic_cast<const NativeParameterTestDPModel*>(corrected.reaches[i].raw_pointer());
+            ARIADNE_TESTING_REQUIRE(model != nullptr);
+            ARIADNE_TESTING_PROVE(model->domain() == maps.reaches[i].domain());
+            ARIADNE_TESTING_PROVE(same(model->model(0u).expansion(), maps.reaches[i].model(0u).expansion()));
+        }
+        const auto* corrected_endpoint = dynamic_cast<const NativeParameterTestDPModel*>(corrected.endpoint.raw_pointer());
+        ARIADNE_TESTING_REQUIRE(corrected_endpoint != nullptr);
+        ARIADNE_TESTING_PROVE(corrected_endpoint->domain() == maps.endpoint.domain());
+        ARIADNE_TESTING_PROVE(same(corrected_endpoint->model(0u).expansion(), maps.endpoint.model(0u).expansion()));
         const NativeParameterErrorEnvelope malformed{{{FloatDP(0.125_x, dp)}}, {FloatDP(0.125_x, dp)}};
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
             native_additive_errors_fit(maps, malformed, FloatDP(1u, dp)));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            assemble_native_additive_maps(maps, malformed, StepSizeType(0u), 1u, false,
+                ExactBoxType(0u), StepSizeType(0u)));
     }
 
     //! \brief Both Picard variants retain global proposal data at factory precision.
@@ -11133,6 +11148,13 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(native_reach->model(0u).error().raw(), expected_reach);
         ARIADNE_TESTING_EXPECT_EQUAL(native_endpoint->model(0u).error().raw(), expected_endpoint);
         ARIADNE_TESTING_EXPECT_EQUAL(points.endpoint.model(0u).error().raw(), tiny);
+        ARIADNE_TESTING_EXPECT_EQUAL(points.reaches[0u].model(0u).error().raw(), tiny);
+        ARIADNE_TESTING_PROVE(native_reach->domain() == points.reaches[0u].domain());
+        ARIADNE_TESTING_PROVE(native_endpoint->domain() == points.endpoint.domain());
+        ARIADNE_TESTING_PROVE(native_reach->precision() == precision);
+        ARIADNE_TESTING_PROVE(native_endpoint->precision() == precision);
+        ARIADNE_TESTING_PROVE(same(native_reach->model(0u).expansion(), points.reaches[0u].model(0u).expansion()));
+        ARIADNE_TESTING_PROVE(same(native_endpoint->model(0u).expansion(), points.endpoint.model(0u).expansion()));
         using B = FloatMPBounds;
         const B sample(0.5_x, precision);
         const auto value = assembled.endpoint(Vector<B>{sample})[0u];
@@ -11147,6 +11169,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         auto mixed = correction;
         mixed.reach[0u][0u] = FloatMP(0u, MultiplePrecision(256_bits));
         ARIADNE_TESTING_EXPECT_THROWS(std::logic_error, typed_native_additive_error_envelope(points, mixed));
+        ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+            assemble_typed_native_additive_maps(points, mixed, StepSizeType(0u),
+                1u, false, ExactBoxType(0u), StepSizeType(0u)));
     }
 
     //! \brief Replay compressed interval operands without projecting an MP range to DP.

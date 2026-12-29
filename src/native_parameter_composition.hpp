@@ -720,17 +720,22 @@ TypedNativeParameterStepMaps<Raw> assemble_typed_native_additive_maps(
     const TypedNativeParameterErrorEnvelope<Raw>& errors,
     const StepSizeType& initial_time, SizeType time_index, bool has_explicit_time,
     const ExactBoxType& constant_parameters, const StepSizeType& time_offset) {
-    auto corrected = maps;
+    // FunctionPatch owns an independent concrete clone. Construct the
+    // output representation directly and attach the certified correction
+    // there, rather than first cloning the complete native map aggregate.
+    TypedNativeParameterStepMaps<Raw> result{
+        {}, ValidatedVectorMultivariateFunctionPatch(maps.endpoint),
+        initial_time, time_index, has_explicit_time, constant_parameters, time_offset};
+    for (const auto& reach : maps.reaches)
+        result.reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
     NativeParameterStepDetail::visit_native_additive_errors(maps, errors,
         [&](std::optional<SizeType> slab, SizeType j, const auto& error) {
             if (!is_finite(error.raw())) throw std::logic_error("Nonfinite certified native additive error");
-            auto& model = slab ? corrected.reaches[*slab] : corrected.endpoint;
+            auto& patch = slab ? result.reaches[*slab] : result.endpoint;
+            auto& model = dynamic_cast<Model&>(patch.reference());
             model.model(j).set_error(error);
         });
-    List<ValidatedVectorMultivariateFunctionPatch> reaches;
-    for (auto& reach : corrected.reaches) reaches.append(ValidatedVectorMultivariateFunctionPatch(reach));
-    return {std::move(reaches), ValidatedVectorMultivariateFunctionPatch(corrected.endpoint),
-            initial_time, time_index, has_explicit_time, constant_parameters, time_offset};
+    return result;
 }
 
 inline NativeParameterStepMaps assemble_native_additive_maps(
