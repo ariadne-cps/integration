@@ -3859,6 +3859,69 @@ class TestSymbolicFlowStep : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_PROVE(point.domain() == degenerate);
     }
 
+    //! \brief The batched native argument construction retains the exact
+    //! stored operands of the former sequence of scalar joins.
+    template<class Raw>
+    void check_batched_native_flow_arguments(typename Raw::PrecisionType precision) {
+        using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+        using IntegrationDetail::carried_flow_arguments;
+        using IntegrationDetail::structural_flow_coordinate;
+        const Raw threshold(0x1p-40_x, precision);
+        const Sweeper<Raw> sweeper = GradedPolicySweeper<Raw>(
+            precision, 6u, GradedSweepMode::Threshold, threshold);
+        const ExactBoxType states{{-0.125_x, 0.125_x}};
+        const ExactBoxType parameters{
+            IntervalDomainType(FloatDP(0.5_x, dp), FloatDP(ExactDouble(0.7500000000000001), dp))};
+        const auto domain = product(states, parameters);
+        auto state = Model::projection(domain, range(0u, 1u), sweeper);
+        state.model(0u).set_error(Error<Raw>(Raw(0x1p-20_x, precision)));
+        const ValidatedVectorMultivariateFunctionPatch previous(state);
+        const IntervalDomainType clock(
+            FloatDP(ExactDouble(0.5302289774309308), dp),
+            FloatDP(ExactDouble(0.5453434661463962), dp));
+        const ExactBoxType inputs{{-1, 1}};
+        const auto compare = [&](const ExactBoxType& local, std::optional<SizeType> time,
+                                 const ExactBoxType& appended, const std::vector<SizeType>& coordinates) {
+            auto expected_chart = local;
+            auto expected = appended.dimension() ? embed(previous, appended) : previous;
+            for (SizeType i = 0u; i != coordinates.size(); ++i) {
+                const auto* native = dynamic_cast<const Model*>(expected.raw_pointer());
+                ARIADNE_TESTING_REQUIRE(native != nullptr);
+                const auto value = structural_flow_coordinate(
+                    native->domain(), coordinates[i], i + 1u, expected_chart, native->properties());
+                expected = join(expected, ValidatedScalarMultivariateFunctionPatch(value));
+            }
+            auto actual_chart = local;
+            const auto actual = carried_flow_arguments<Model>(previous, local, parameters, time, nullptr, &actual_chart);
+            ARIADNE_TESTING_PROVE(actual_chart == expected_chart);
+            const auto* reference = dynamic_cast<const Model*>(expected.raw_pointer());
+            const auto* result = dynamic_cast<const Model*>(actual.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(reference != nullptr && result != nullptr);
+            ARIADNE_TESTING_PROVE(result->domain() == reference->domain());
+            ARIADNE_TESTING_PROVE(result->precision() == precision);
+            ARIADNE_TESTING_REQUIRE(result->result_size() == reference->result_size());
+            for (SizeType i = 0u; i != result->result_size(); ++i) {
+                ARIADNE_TESTING_PROVE(same(result->model(i).expansion(), reference->model(i).expansion()));
+                ARIADNE_TESTING_PROVE(result->model(i).error().raw() == reference->model(i).error().raw());
+                ARIADNE_TESTING_PROVE(result->model(i).sweeper().hard_degree_cap() ==
+                                      reference->model(i).sweeper().hard_degree_cap());
+                ARIADNE_TESTING_PROVE(result->model(i).sweeper().absolute_sweep_threshold() ==
+                                      reference->model(i).sweeper().absolute_sweep_threshold());
+            }
+        };
+        // Time before and after the persistent parameter, plus a fresh
+        // input suffix and the independent endpoint without elapsed time.
+        const auto appended = product(ExactBoxType{clock}, inputs);
+        compare(product(product(product(states, clock), parameters), inputs), 1u, appended, {2u, 1u, 3u});
+        compare(product(product(product(states, parameters), clock), inputs), 2u, appended, {1u, 2u, 3u});
+        compare(domain, std::nullopt, ExactBoxType(0u), {1u});
+    }
+
+    void test_batched_native_flow_arguments() {
+        check_batched_native_flow_arguments<FloatDP>(dp);
+        check_batched_native_flow_arguments<FloatMP>(MultiplePrecision(128_bits));
+    }
+
     void test_nonlinear_solver() {
         const auto initial = initial_state();
         const auto y = EffectiveScalarMultivariateFunction::coordinate(2u, 1u);
@@ -4664,5 +4727,6 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_sweeping_profile_null_scope);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_sweeping_profile_stage_names);
     ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_structural_flow_coordinate_degenerate_interval);
+    ARIADNE_TESTING_ADD_TEST(TestSymbolicFlowStep, test_batched_native_flow_arguments);
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
 }

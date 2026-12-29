@@ -116,16 +116,39 @@ ValidatedVectorMultivariateFunctionPatch carried_flow_arguments(
         appended[next++] = local_domain[i];
     }
     auto arguments = appended.dimension() ? embed(previous, appended) : previous;
+    // In the native, unconditioned case every appended output is an
+    // independent coordinate on the same chart. Allocate the final vector
+    // once instead of copying the increasingly large vector at each join.
+    const auto independent_coordinate = [&](SizeType i) -> SizeType {
+        if (time_index && i == *time_index) return m;
+        if (i < prefix) return i - (time_index && *time_index < i ? 1u : 0u);
+        return m + nt + i - prefix;
+    };
+    if (normalized_chart != nullptr && conditioning == nullptr) {
+        if (local_domain.dimension() == n) return arguments;
+        const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
+        if (native == nullptr)
+            throw std::invalid_argument("Controlled interval composition requires the selected native Taylor chart");
+        const auto domain = native->domain();
+        const auto properties = native->properties();
+        Native result(local_domain.dimension(), domain, properties);
+        for (SizeType i = 0u; i != n; ++i)
+            result.model(i) = native->model(i);
+        for (SizeType i = n; i != local_domain.dimension(); ++i) {
+            const auto value = IntegrationDetail::structural_flow_coordinate(
+                domain, independent_coordinate(i), i, *normalized_chart, properties);
+            result.model(i) = value.model();
+        }
+        return ValidatedVectorMultivariateFunctionPatch(result);
+    }
     auto creator = factory(arguments);
-    SizeType parameter = 0u, input = 0u;
     for (SizeType i = n; i != local_domain.dimension(); ++i) {
+        const SizeType coordinate = independent_coordinate(i);
         if (conditioning && i < prefix && !(time_index && i == *time_index)) {
-            const auto value = conditioning->get(parameter++);
+            const auto value = conditioning->get(coordinate - n);
             arguments = join(arguments, appended.dimension() ? embed(value, appended) : value);
             continue;
         }
-        const SizeType coordinate = time_index && i == *time_index ? m
-                                                                   : (i < prefix ? n + parameter++ : m + nt + input++);
         if (normalized_chart != nullptr) {
             const auto* native = dynamic_cast<const Native*>(arguments.raw_pointer());
             if (native == nullptr)
