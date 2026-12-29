@@ -383,10 +383,8 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
 
 std::optional<TaylorPicardLeafEvidence> evaluate_taylor_picard_leaf(
     const BounderInterface& bounder, const TaylorPicardStepCandidate& candidate,
-    const ExactBoxType& leaf, const ExactBoxType* observed_parameters) {
-    const auto observation = IntegrationDetail::carried_argument_observation(
-        candidate.mapping, candidate.mapping.domain(), leaf);
-    return evaluate_taylor_picard_observation(bounder, candidate, observation, observed_parameters);
+    const IntegrationDetail::CarriedStateObservation& observation, const ExactBoxType* observed_parameters) {
+    return evaluate_taylor_picard_observation(bounder, candidate, observation.states, observed_parameters);
 }
 
 } // namespace
@@ -457,11 +455,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorPicardIntegrator::_n
             throw std::invalid_argument("Invalid Taylor Picard field dimension");
         return prepare_taylor_picard_candidate(*this, field, mapping, chart);
     };
-    const auto evaluate = [this](const TaylorPicardStepCandidate& candidate, const ExactBoxType& leaf,
+    const auto evaluate = [this](const TaylorPicardStepCandidate& candidate, const CarriedStateObservation& observation,
         const ExactBoxType* observed_parameters) {
-        return evaluate_taylor_picard_leaf(this->bounder(), candidate, leaf, observed_parameters);
+        return evaluate_taylor_picard_leaf(this->bounder(), candidate, observation, observed_parameters);
     };
-    return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence>(
+    return make_ordinary_additive_producer<TaylorPicardStepCandidate, TaylorPicardLeafEvidence, FloatDP, true>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate, 1u, false, true);
 }
 

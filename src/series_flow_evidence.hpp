@@ -45,6 +45,8 @@
 
 namespace Ariadne::IntegrationDetail {
 
+struct CarriedStateObservation;
+
 inline const TwoExp SERIES_SWEEP_THRESHOLD_RATIO = TwoExp(-10);
 
 template<class NativeScalar>
@@ -271,6 +273,11 @@ std::optional<ClassicalSeriesLeafEvidence> evaluate_classical_series_leaf(
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters = nullptr);
 
+//! \brief Certify using the state observation already obtained by the common producer.
+std::optional<ClassicalSeriesLeafEvidence> evaluate_classical_series_leaf(
+    const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
+    const CarriedStateObservation& observation, const ExactBoxType* observed_parameters);
+
 //! \brief Certify the full forward slab, including its endpoint.
 //! \details Bound the interpolation region, use the existing range
 //! recurrence and check the numerical error budget before adding any
@@ -362,6 +369,10 @@ MPSelfBoundingSeriesCandidate prepare_self_bounding_series_candidate(
 //! \brief Prove self-inclusion on the full interpolation region before accepting any error evidence.
 std::optional<ClassicalSeriesLeafEvidence> evaluate_self_bounding_series_leaf(
     const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf,
+    const ExactBoxType* observed_parameters);
+//! \brief Use the common producer's already observed state enclosure.
+std::optional<ClassicalSeriesLeafEvidence> evaluate_self_bounding_series_leaf(
+    const SelfBoundingSeriesCandidate& candidate, const CarriedStateObservation& observation,
     const ExactBoxType* observed_parameters);
 std::optional<TypedClassicalSeriesLeafEvidence<FloatMP>> evaluate_self_bounding_series_leaf(
     const MPSelfBoundingSeriesCandidate& candidate,

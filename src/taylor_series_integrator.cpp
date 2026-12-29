@@ -173,11 +173,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> TaylorSeriesIntegrator::_n
         return prepare_classical_series_candidate(this->bounder(), field, mapping,
             chart, this->order(), this->sweeper(), limit);
     };
-    const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const ExactBoxType& leaf,
+    const auto evaluate = [this](const ClassicalSeriesStepCandidate& candidate, const CarriedStateObservation& observation,
         const ExactBoxType* observed_parameters) {
-        return evaluate_classical_series_leaf(this->bounder(), candidate, leaf, observed_parameters);
+        return evaluate_classical_series_leaf(this->bounder(), candidate, observation, observed_parameters);
     };
-    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate, ClassicalSeriesLeafEvidence>(limit, prepare, evaluate, 1u, false, true);
+    return make_ordinary_additive_producer<ClassicalSeriesStepCandidate, ClassicalSeriesLeafEvidence, FloatDP, true>(
+        limit, prepare, evaluate, 1u, false, true);
 }
 
 std::unique_ptr<IntegrationDetail::NumericalProducerInterface<FloatMP>>

@@ -1157,8 +1157,15 @@ IntegrationDetail::MPClassicalSeriesStepCandidate IntegrationDetail::prepare_cla
 std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_classical_series_leaf(
     const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
     const ExactBoxType& leaf_domain, const ExactBoxType* observed_parameters) {
-    const auto observation = cast_exact_box(UpperBoxType(
-        candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)));
+    return evaluate_classical_series_leaf(bounder, candidate, CarriedStateObservation{
+        cast_exact_box(UpperBoxType(candidate.mapping.range(leaf_domain, BoundingMethod::Bernstein, 0u)))},
+        observed_parameters);
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence> IntegrationDetail::evaluate_classical_series_leaf(
+    const BounderInterface& bounder, const ClassicalSeriesStepCandidate& candidate,
+    const CarriedStateObservation& state_observation, const ExactBoxType* observed_parameters) {
+    const auto& observation = state_observation.states;
     const auto& chart = candidate.reference_chart;
     if (!definitely(subset(observation, chart.initial)))
         throw std::invalid_argument("Classical SERIES observation outside the reference chart");
@@ -1665,8 +1672,16 @@ std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence>
 IntegrationDetail::evaluate_self_bounding_series_leaf(
     const SelfBoundingSeriesCandidate& candidate, const ExactBoxType& leaf,
     const ExactBoxType* observed_parameters) {
+    return evaluate_self_bounding_series_leaf(candidate, CarriedStateObservation{
+        carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf)}, observed_parameters);
+}
+
+std::optional<IntegrationDetail::ClassicalSeriesLeafEvidence>
+IntegrationDetail::evaluate_self_bounding_series_leaf(
+    const SelfBoundingSeriesCandidate& candidate, const CarriedStateObservation& state_observation,
+    const ExactBoxType* observed_parameters) {
     const auto& chart = candidate.reference_chart;
-    const auto observation = carried_argument_observation(candidate.mapping, candidate.mapping.domain(), leaf);
+    const auto& observation = state_observation.states;
     if (observed_parameters && !definitely(subset(*observed_parameters, chart.parameters)))
         throw std::invalid_argument("Self-bounding SERIES parameters outside reference chart");
     return certify_native_self_bounding_series<FloatDP>(candidate, observation, cast_singleton(observation),

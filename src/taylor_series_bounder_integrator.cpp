@@ -129,7 +129,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<NativeScalar>> mak
     };
     const ValidatedFunctionPatchFactory* factory = nullptr;
     if constexpr (!std::is_same_v<NativeScalar, FloatDP>) factory = &solver.function_factory();
-    return make_ordinary_additive_producer<Candidate, Evidence, NativeScalar>(
+    return make_ordinary_additive_producer<Candidate, Evidence, NativeScalar, std::is_same_v<NativeScalar, FloatDP>>(
         limit, prepare, evaluate, 1u, true, true, factory);
 }
 
