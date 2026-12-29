@@ -34,7 +34,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "ariadne-integration.hpp"
+#include "function/taylor_function.hpp"
 #include "function/taylor_model.tpl.hpp"
 #include "function/taylor_remainder_policy.hpp"
 #include "native_precision_csv.hpp"
