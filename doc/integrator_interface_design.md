@@ -5997,3 +5997,8 @@ After zero hits in the first DP trajectory campaign, retain one certificate per 
 ### G4e — Primary recurrence opportunity measurement
 
 After zero affine replay hits even with separate reach and endpoint slots, measure the actual primary graded Picard recurrence instead. Opt-in timing of field composition (including join), count mandatory/refinement evaluations, unchanged consecutive point inputs and existing fixed-image skips. No replay or approximation of generic fields. DP trajectory driver compares uninstrumented and instrumented runs; unchanged-field time is only an optimistic upper bound, not a predicted speedup. No Function changes or CI timing.
+
+
+### G4 follow-up — Profile remaining certification costs
+
+Maintainer DP primary recurrence measurements show limited optimistic replay savings (about 1–6.5% on the measured workloads); affine trajectories had no hits. Defer generic replay and basis generalization of evidence. Extend the existing matched common-producer trajectory driver with the existing inclusive affine stage profiler, reporting call counts and times per sample, including auxiliary integrals, defect construction/ranges, Jacobian and point range. Do not sum nested stages or infer exclusive cost. No new numerical algorithm, Function change or CI timing. Use the results to prioritize remaining graded Picard optimization.

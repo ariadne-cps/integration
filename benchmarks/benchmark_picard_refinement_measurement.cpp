@@ -25,6 +25,7 @@ struct Observation {
     double us = 0.0, field_us = 0.0, refinement_us = 0.0, unchanged_us = 0.0;
     SizeType evaluations = 0u, refinements = 0u, unchanged = 0u, skipped = 0u, patches = 0u;
     FloatDP radius{0u, dp};
+    AffineStepProfile profile;
 };
 
 Observation run(bool nonlinear, bool symbolic, unsigned mode) {
@@ -48,6 +49,8 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
     Observation result;
     const auto start = Clock::now();
     if (mode != 0u) experiment.emplace();
+    std::optional<ScopedAffineStepProfile> profile_scope;
+    if (mode != 0u) profile_scope.emplace(&result.profile);
     for (unsigned k=0u; k!=16u; ++k) {
         const auto request = previous ? ValidatedIntegrationRequest(field,*previous,suggest(h))
                                       : ValidatedIntegrationRequest(field,mapping,suggest(h));
@@ -67,6 +70,7 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
         result.unchanged_us=experiment->unchanged_field_us;
         experiment.reset();
     }
+    profile_scope.reset();
     result.us=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
     const auto* endpoint=dynamic_cast<const P*>(previous->evolve_model().raw_pointer());
     if (!endpoint || endpoint->domain()!=domain || !is_finite(endpoint->error().raw()))
@@ -79,6 +83,7 @@ Observation run(bool nonlinear, bool symbolic, unsigned mode) {
 int main() {
     std::cout << std::setprecision(17)
               << "# SAMPLE,workload,policy,mode,sample,us,evaluations,refinements,unchanged,skipped,field_us,refinement_us,unchanged_us,patches,endpoint_radius\n";
+    std::cout << "# STAGE,workload,policy,sample,stage,calls,us\n";
     for (bool nonlinear:{false,true}) for (bool symbolic:{false,true}) {
         for (unsigned sample=0u;sample!=7u;++sample) {
             for (unsigned rotation=0u;rotation!=2u;++rotation) {
@@ -89,6 +94,15 @@ int main() {
                           << v.us << ',' << v.evaluations << ',' << v.refinements << ',' << v.unchanged << ',' << v.skipped << ','
                           << v.field_us << ',' << v.refinement_us << ',' << v.unchanged_us << ',' << v.patches << ','
                           << Ariadne::IntegrationBenchmark::csv_error(v.radius) << std::endl;
+                if (mode != 0u) {
+                    for (std::size_t i = 0u; i != AffineStepProfile::stage_count; ++i) {
+                        const auto& m = v.profile.measurements[i];
+                        std::cout << "STAGE," << (nonlinear?"quadratic":"linear") << ','
+                                  << (symbolic?"symbolic":"interval") << ',' << sample << ','
+                                  << affine_profile_stage_name(static_cast<AffineProfileStage>(i)) << ','
+                                  << m.calls << ',' << m.seconds * 1e6 << '\n';
+                    }
+                }
             }
         }
     }
