@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 #include "native_flow_chart.hpp"
 #include "numerical_producer.hpp"
 
@@ -97,7 +98,8 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
     struct SeriesCandidate {
         NativeCandidate native;
         Maps local;
-        Maps carried;
+        // Only a genuinely composed interval map needs separate storage.
+        std::optional<Maps> composed;
         std::shared_ptr<const Composition> interval_composition;
         StepSizeType initial_time;
         SizeType time_index;
@@ -111,6 +113,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
         bool native_explicit_time;
         SizeType native_time_index;
         SeriesFlowChart reference_chart;
+        const Maps& carried() const { return composed ? *composed : local; }
         const StepSizeType& time_step() const { return native.time_step(); }
         const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return native.splitting_map(); }
     };
@@ -210,8 +213,10 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     auto forward_domain = point.domain();
                     forward_domain[time_index] = forward_time;
                     auto forward_point = layout.elapsed_time_last ? point : restriction(point, forward_domain);
-                    return {{forward_point},
-                        partial_evaluate(forward_point, time_index, StepSizeType(forward_time.upper_bound()))};
+                    auto endpoint = partial_evaluate(forward_point, time_index, StepSizeType(forward_time.upper_bound()));
+                    std::vector<Model> reaches;
+                    reaches.push_back(std::move(forward_point));
+                    return {std::move(reaches), std::move(endpoint)};
                 }
             }();
             const auto composition = [&]() -> std::shared_ptr<const Composition> {
@@ -230,11 +235,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     std::move(branches), native_additive_branch(local.endpoint, mapping, parameters,
                         std::nullopt, std::nullopt, request.conditioning())});
             }();
-            auto carried = composition ? prepare_native_additive_maps(*composition) : local;
+            auto composed = composition ? std::optional<Maps>(prepare_native_additive_maps(*composition)) : std::nullopt;
             const SizeType carried_time = request.has_initial_mapping() ? mapping.argument_size() : time_index;
             const StepSizeType offset = request.has_explicit_time() && !layout.elapsed_time_last
                 ? StepSizeType(0u) : request.initial_time();
-            return SeriesCandidate{std::move(*native), std::move(local), std::move(carried), composition, request.initial_time(),
+            return SeriesCandidate{std::move(*native), std::move(local), std::move(composed), composition, request.initial_time(),
                 carried_time, request.result_has_explicit_time(), request.result_parameter_domain(), offset,
                 native_parameters, parameters, request.conditioning() != nullptr
                     ? std::optional<ValidatedVectorMultivariateFunctionPatch>(*request.conditioning()) : std::nullopt,
@@ -258,8 +263,12 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             const Envelope correction = ordinary_native_correction<Raw>(*proof);
             auto local_error = typed_native_additive_error_envelope(candidate.local, correction);
             if (!local_error) return std::nullopt;
-            auto carried_error = candidate.symbolic ? std::nullopt
-                : typed_native_additive_error_envelope(candidate.carried, correction);
+            // Without composition the carried and local maps are identical.
+            // Preserve both reported envelopes, but evaluate the arithmetic once.
+            std::optional<Envelope> carried_error;
+            if (!candidate.symbolic)
+                carried_error = candidate.composed
+                    ? typed_native_additive_error_envelope(*candidate.composed, correction) : local_error;
             if (!candidate.symbolic && !carried_error) return std::nullopt;
             if (layout.check_corrected_ranges) {
                 // Validate complete corrected local maps, not a local replacement
@@ -291,11 +300,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                                 return std::nullopt;
                         }
                     }
-                    if (carried_error && !checked_range(candidate.carried.reaches[i], carried_error->reach[i]))
+                    if (candidate.composed && carried_error && !checked_range(candidate.composed->reaches[i], carried_error->reach[i]))
                         return std::nullopt;
                 }
                 if (!checked_range(candidate.local.endpoint, local_error->endpoint) ||
-                    (carried_error && !checked_range(candidate.carried.endpoint, carried_error->endpoint)))
+                    (candidate.composed && carried_error && !checked_range(candidate.composed->endpoint, carried_error->endpoint)))
                     return std::nullopt;
             }
             return Proof{std::move(*proof), std::move(*local_error),
@@ -363,7 +372,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     candidate.initial_time, candidate.time_step(), candidate.native_time_index,
                     candidate.native_explicit_time, candidate.native_parameters, candidate.time_offset, output_compression);
         }
-        auto maps = assemble_typed_native_additive_maps(candidate.carried, correction, candidate.initial_time,
+        auto maps = assemble_typed_native_additive_maps(candidate.carried(), correction, candidate.initial_time,
             candidate.time_index, candidate.explicit_time, candidate.parameters, candidate.time_offset);
         if (layout.retain_flow_representation)
             maps.representation = FlowStepModelType(maps.reaches[0u]);
