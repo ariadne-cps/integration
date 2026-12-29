@@ -750,7 +750,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducer> GradedTaylorPicardIntegrat
         SizeType, const std::optional<NativeProposalFeedback>&) -> std::optional<GradedPicardStepCandidate> {
         return prepare_dp_graded_picard_candidate(*this, field, mapping, chart);
     };
-    return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence>(
+    return make_ordinary_additive_producer<GradedPicardStepCandidate, TaylorPicardLeafEvidence, FloatDP, true>(
         FloatDP(this->step_maximum_error(), dp), prepare, evaluate_graded_picard_leaf, 1u, false, true,
         nullptr, {}, std::nullopt, evaluate_graded_picard_direct_leaf);
 }
