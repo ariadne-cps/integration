@@ -297,7 +297,7 @@ bool complete_with_optional_native_compression(ValidatedIntegrationStep& tentati
                 const auto compressed_fresh = maps->fresh;
                 if (!compressed_fresh)
                     throw std::logic_error("Compressed native output lost its fresh evidence");
-                const auto precision = compression_source->points.endpoint.precision();
+                const auto precision = compression_source->points->endpoint.precision();
                 validate_native_step_precision(*maps, precision);
                 auto compressed = materialize_native_step_maps(tentative.time_step(), *maps);
                 attempted = true;

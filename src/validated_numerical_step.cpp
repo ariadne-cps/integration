@@ -109,7 +109,7 @@ struct PreparedCoordinatedCompletion {
     void prepare_compression(const Fresh& compressed) {
         if (candidate == nullptr) return;
         ++candidate->attempt.output_compression_trials;
-        errors = typed_native_additive_error_envelope(compressed.points, compressed.correction);
+        errors = typed_native_additive_error_envelope(*compressed.points, compressed.correction);
         if (!errors) throw FlowTimeStepException("Nonfinite compressed local evidence");
     }
 
