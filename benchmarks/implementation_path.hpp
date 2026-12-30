@@ -108,6 +108,32 @@ inline std::optional<SizeType> first_carried_work_difference(
     return std::nullopt;
 }
 
+//! \brief Compare physical endpoint boxes, not the underlying function enclosures.
+//! \details Only compare endpoints at the same time. Equal widths alone do not
+//! establish equal boxes, and box containment does not establish fibrewise refinement.
+inline const char* compare_carried_endpoint_boxes(
+    const StepSizeType& legacy_time, const ExactBoxType& legacy,
+    const StepSizeType& common_time, const ExactBoxType& common) {
+    if (legacy_time != common_time)
+        return "different-time";
+    if (legacy.dimension() != common.dimension())
+        return "incompatible-dimension";
+    bool common_inside = true;
+    bool legacy_inside = true;
+    for (SizeType i = 0u; i != legacy.dimension(); ++i) {
+        const auto lhs = cast_singleton(legacy[i]);
+        const auto rhs = cast_singleton(common[i]);
+        common_inside = common_inside && lhs.lower_raw() <= rhs.lower_raw() &&
+                        rhs.upper_raw() <= lhs.upper_raw();
+        legacy_inside = legacy_inside && rhs.lower_raw() <= lhs.lower_raw() &&
+                        lhs.upper_raw() <= rhs.upper_raw();
+    }
+    if (common_inside && legacy_inside) return "equal";
+    if (common_inside) return "common-inside-legacy";
+    if (legacy_inside) return "legacy-inside-common";
+    return "incomparable";
+}
+
 } // namespace Ariadne::Benchmarking
 
 #endif

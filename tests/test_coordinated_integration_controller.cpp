@@ -552,6 +552,27 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_EXPECT_EQUAL(first_carried_work_difference(legacy, common).value(), 1u);
     }
 
+    //! \brief Compare complete physical endpoint boxes without conflating width or time.
+    void test_paired_carried_endpoint_quality() {
+        using Ariadne::Benchmarking::compare_carried_endpoint_boxes;
+        const StepSizeType time(0.125_x), earlier(0.0625_x);
+        const ExactBoxType wide{{-1.0_x, 1.0_x}, {-1.0_x, 1.0_x}};
+        const ExactBoxType narrow{{-0.5_x, 0.5_x}, {-1.0_x, 1.0_x}};
+        const ExactBoxType shifted{{0.0_x, 2.0_x}, {-1.0_x, 1.0_x}};
+        const ExactBoxType one_dimensional{{-1.0_x, 1.0_x}};
+        const auto compare = [&](const ExactBoxType& legacy, const ExactBoxType& common) {
+            return std::string(compare_carried_endpoint_boxes(time, legacy, time, common));
+        };
+        ARIADNE_TESTING_EXPECT_EQUAL(compare(wide, wide), std::string("equal"));
+        ARIADNE_TESTING_EXPECT_EQUAL(compare(wide, narrow), std::string("common-inside-legacy"));
+        ARIADNE_TESTING_EXPECT_EQUAL(compare(narrow, wide), std::string("legacy-inside-common"));
+        ARIADNE_TESTING_EXPECT_EQUAL(compare(wide, shifted), std::string("incomparable"));
+        ARIADNE_TESTING_EXPECT_EQUAL(compare(wide, one_dimensional), std::string("incompatible-dimension"));
+        ARIADNE_TESTING_EXPECT_EQUAL(
+            std::string(compare_carried_endpoint_boxes(time, wide, earlier, wide)),
+            std::string("different-time"));
+    }
+
     //! \brief The ordinary carried benchmark selector preserves the chart and remainder on both paths.
     void test_ordinary_carried_benchmark_paths() {
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -1809,6 +1830,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_work_schedule);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_endpoint_quality);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);

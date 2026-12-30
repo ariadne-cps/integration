@@ -601,6 +601,8 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         std::string status;
         StepSizeType elapsed;
         std::vector<Bench::CarriedStepWork> work;
+        ExactBoxType endpoint_box;
+        std::optional<FloatDP> maximum_local_error;
     };
     std::map<std::string, PairWork> legacy_work;
     for (const auto& configuration: configurations) {
@@ -642,6 +644,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
                         expected->retries != result.retries ||
+                        expected->maximum_local_error != result.maximum_local_error ||
                         Bench::first_carried_work_difference(expected->work, result.work).has_value() ||
                         expected->directional_steps != result.directional_steps ||
                         expected->reconditionings != result.reconditionings ||
@@ -718,11 +721,14 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     }
                 }
                 ++round; });
+        const auto bounds = UpperBoxType(result.endpoint.range());
         if (!configuration.pair_key.empty()) {
+            const auto endpoint_box = cast_exact_box(bounds);
             if (!configuration.expected_common.has_value())
                 throw std::logic_error("Paired carried configuration lacks a dispatch identity");
             if (!*configuration.expected_common) {
-                if (!legacy_work.emplace(configuration.pair_key, PairWork{result.status, result.elapsed, result.work}).second)
+                if (!legacy_work.emplace(configuration.pair_key,
+                    PairWork{result.status, result.elapsed, result.work, endpoint_box, result.maximum_local_error}).second)
                     throw std::logic_error("Duplicate legacy carried comparison key");
             } else {
                 const auto legacy = legacy_work.find(configuration.pair_key);
@@ -740,12 +746,23 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                 if (difference) std::cerr << *difference + 1u;
                 else std::cerr << "none";
                 std::cerr << " internal-work-and-quality=not-established" << std::endl;
+                const auto radius_text = [](const std::optional<FloatDP>& radius) {
+                    return radius ? number(radius->get_d()) : std::string("unavailable");
+                };
+                std::cerr << problem << "/" << configuration.pair_key << " paired-quality"
+                          << " endpoint-box=" << (complete
+                              ? Bench::compare_carried_endpoint_boxes(legacy->second.elapsed,
+                                    legacy->second.endpoint_box, result.elapsed, endpoint_box)
+                              : "incomplete")
+                          << " legacy-max-local-radius=" << radius_text(legacy->second.maximum_local_error)
+                          << " common-max-local-radius=" << radius_text(result.maximum_local_error)
+                          << " local-radius-scope=" << (complete && !difference ? "matched-observed-schedule" : "different-or-incomplete-schedule")
+                          << " fibrewise-and-reach-quality=not-established" << std::endl;
                 legacy_work.erase(legacy);
             }
         }
         timings.add_row({problem, configuration.name, result.status, number(result.elapsed.get_d())},
                         Bench::summarize(samples));
-        const auto bounds = UpperBoxType(result.endpoint.range());
         FloatDP width(0u, dp);
         for (SizeType i = 0u; i != bounds.dimension(); ++i) {
             const auto interval = cast_singleton(bounds[i]);
