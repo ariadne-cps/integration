@@ -904,7 +904,6 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    //! \brief Real self-bounding SERIES: existence and strict accuracy are independent.
     //! \brief The proposal must be centred at the expansion clock even for point states.
     void test_self_bounding_series_proposal_clock() {
         using namespace Ariadne::IntegrationDetail;
@@ -937,6 +936,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
         }
     }
 
+    //! \brief Real self-bounding SERIES: existence and strict accuracy are independent.
     void test_self_bounding_series_producer() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -1024,13 +1024,20 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 next.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
-        // On this narrow positive box the widened centre proposal does
-        // not enclose the true solution at h=1/2. Even a very loose
-        // accuracy target must not turn conditional coefficients into
-        // an existence certificate.
+        // With the correctly centred proposal, h=1/2 is no longer
+        // necessarily inadmissible. At h=2 even the widened degree-one
+        // centre proposal cannot contain exp(2), the endpoint from x=1.
+        // Establish that independently of the self-inclusion checker.
         const ExactBoxType narrow{{1.0_x, 1.015625_x}};
+        const StepSizeType impossible_duration(2u);
+        const SeriesFlowChart impossible_chart{narrow, ExactIntervalType(0u, impossible_duration), ExactBoxType(0u)};
+        const auto proposal = self_bounding_series_proposal(impossible_chart,
+            classical_series_centre_derivatives(field, impossible_chart, 1u), sweeper);
+        const auto proposal_range = proposal.range();
+        ARIADNE_TESTING_REQUIRE(exp(NativeParameterTestDPBounds(impossible_duration, dp)).lower_raw() >
+                                proposal_range[0u].upper_bound().raw());
         const auto impossible = NumericalProducerTestAccess::fixed_request(
-            ValidatedIntegrationRequest(field, narrow, suggest(StepSizeType(0.5_x))));
+            ValidatedIntegrationRequest(field, narrow, suggest(impossible_duration)));
         auto loose = make_solver(100.0);
         auto loose_producer = NumericalProducerTestAccess::producer(loose);
         const auto invalid = loose_producer->generate(FixedNumericalRequest(impossible), 0u, std::nullopt);
@@ -10625,22 +10632,26 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
                 solver.step_native(request.with_native_mp_bounding_box(too_small), limit));
 
-            // Independently of the tolerance, the degree-one centre proposal
-            // on this narrow positive box fails the native inclusion test.
+            // The same analytic counterexample as in DP: at h=2,
+            // exp(2) lies outside the centred degree-one proposal.
+            // A loose tolerance must not bypass the existence test.
             TaylorSeriesBounderIntegrator loose(StepMaximumError(100.0), Order(1u));
             loose.set_function_factory(factory);
             const auto state_coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
             const ValidatedVectorMultivariateFunction exponential(EffectiveVectorMultivariateFunction{state_coordinate});
             const ExactBoxType narrow{{1.0_x, 1.015625_x}};
+            const StepSizeType impossible_duration(2u);
             const auto bad = NumericalProducerTestAccess::fixed_request(
-                ValidatedIntegrationRequest(exponential, narrow, suggest(StepSizeType(0.5_x))));
+                ValidatedIntegrationRequest(exponential, narrow, suggest(impossible_duration)));
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
                 loose.step_native(bad, FloatMP(100u, precision)));
             const auto adaptive = loose.step_native(
-                ValidatedIntegrationRequest(exponential, narrow, suggest(StepSizeType(0.5_x))),
+                ValidatedIntegrationRequest(exponential, narrow, suggest(impossible_duration)),
                 FloatMP(100u, precision));
             ARIADNE_TESTING_PROVE(adaptive.time_step() > StepSizeType(0u));
-            ARIADNE_TESTING_PROVE(adaptive.time_step() < StepSizeType(0.5_x));
+            ARIADNE_TESTING_PROVE(adaptive.time_step() < impossible_duration);
+            ARIADNE_TESTING_PROVE(refines(exp(NativeBounds(adaptive.time_step(), precision)),
+                cast_singleton(adaptive.native_evolve<FloatMP>()[0u])));
         }
     }
 
