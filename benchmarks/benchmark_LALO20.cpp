@@ -600,6 +600,11 @@ make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinar
                     options.coordinated_sweep_divisor, options.coordinated_local_recovery};
             }
         }
+        if (options.path != "legacy" && accuracy &&
+            (accuracy->targets.reach || accuracy->targets.endpoint) && !accuracy->local) {
+            throw std::invalid_argument(
+                "Common/paired LALO20 composition comparison requires --coordinated-local-limit");
+        }
         const bool extended = options.affine_geometry != "none" || options.affine_prediction || options.affine_scalar_prediction ||
                               options.spatial_limit.has_value() || options.parameter_cap.has_value();
         if (extended && !accuracy) {

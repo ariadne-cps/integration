@@ -400,7 +400,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>(7u, target),
                                        std::vector<FloatDP>(7u, target)},
-            2u, true, CoordinatedDurationConfiguration{cap, 2u}, std::nullopt};
+            2u, true, CoordinatedDurationConfiguration{cap, 2u},
+            CoordinatedLocalAccuracyConfiguration{target, 2u, true}};
         GradedTaylorSeriesIntegrator prototype(StepMaximumError(1e-7));
         prototype.set_minimum_spacial_order(5u);
         prototype.set_maximum_spacial_order(5u);
