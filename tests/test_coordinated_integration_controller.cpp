@@ -672,6 +672,30 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             check_problem("ROBE25-1/" + entry.key, *entry.integrator,
                           ApplicationBenchmark::robertson(1u), robe_mapping,
                           1e-10, robe_cap, true);
+
+        // Complete the seven-method screening on one representative physical
+        // instance, including both application exponential constructions.
+        const GradedTaylorPicardIntegrator graded_picard{StepMaximumError(1e-10), Order(8u)};
+        const PosteriorTaylorIntegrator posterior{StepMaximumError(1e-10)};
+        const ExponentialSeriesIntegrator exponential_graded{
+            StepMaximumError(1e-10), SpacialOrder(6u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+            ExponentialResidualConstruction::GRADED,
+            ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, 0u, false};
+        const ExponentialSeriesIntegrator exponential_interpolated{
+            StepMaximumError(1e-10), SpacialOrder(6u), TemporalOrder(8u),
+            4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(2u), 2u,
+            ExponentialResidualConstruction::INTERPOLATION,
+            ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED, 0u, false};
+        const auto robe_field = ApplicationBenchmark::robertson(1u);
+        check_problem("ROBE25-1/graded-picard", graded_picard, robe_field, robe_mapping,
+                      1e-10, robe_cap, true);
+        check_problem("ROBE25-1/posterior-taylor", posterior, robe_field, robe_mapping,
+                      1e-10, robe_cap, true);
+        check_problem("ROBE25-1/exponential-graded", exponential_graded, robe_field, robe_mapping,
+                      1e-10, robe_cap, true);
+        check_problem("ROBE25-1/exponential-interp", exponential_interpolated, robe_field, robe_mapping,
+                      1e-10, robe_cap, true);
     }
 
     //! \brief Exercise correlated reconditioning across all seven production equation methods.
