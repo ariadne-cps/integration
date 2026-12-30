@@ -526,6 +526,32 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief Equal totals do not establish an equal carried step schedule.
+    void test_paired_carried_work_schedule() {
+        using Ariadne::Benchmarking::CarriedStepWork;
+        using Ariadne::Benchmarking::first_carried_work_difference;
+        const StepSizeType cap(0.125_x), half(0.0625_x);
+        const std::vector<CarriedStepWork> legacy{{cap, cap, half, 1u, 1u}, {cap, cap, cap, 2u, 0u}};
+        auto common = legacy;
+        ARIADNE_TESTING_PROVE(!first_carried_work_difference(legacy, common).has_value());
+        common[0u].accepted = cap;
+        common[1u].accepted = half;
+        ARIADNE_TESTING_EXPECT_EQUAL(first_carried_work_difference(legacy, common).value(), 0u);
+        common = legacy;
+        common[0u].controller_retries = 0u;
+        common[1u].controller_retries = 1u;
+        ARIADNE_TESTING_EXPECT_EQUAL(first_carried_work_difference(legacy, common).value(), 0u);
+        common = legacy;
+        common[1u].reach_patches = 1u;
+        ARIADNE_TESTING_EXPECT_EQUAL(first_carried_work_difference(legacy, common).value(), 1u);
+        common = legacy;
+        common[1u].dispatched = half;
+        ARIADNE_TESTING_EXPECT_EQUAL(first_carried_work_difference(legacy, common).value(), 1u);
+        common = legacy;
+        common.pop_back();
+        ARIADNE_TESTING_EXPECT_EQUAL(first_carried_work_difference(legacy, common).value(), 1u);
+    }
+
     //! \brief The ordinary carried benchmark selector preserves the chart and remainder on both paths.
     void test_ordinary_carried_benchmark_paths() {
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -1758,6 +1784,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_work_schedule);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);

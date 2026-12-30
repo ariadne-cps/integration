@@ -11,6 +11,7 @@
 #define ARIADNE_BENCHMARK_IMPLEMENTATION_PATH_HPP
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -79,6 +80,32 @@ inline std::vector<ImplementationPathTrial> make_ordinary_carried_path_trials(
 inline void require_implementation_path(const ValidatedIntegrationStep& step, bool expected_common) {
     if (step.parameter_partition().has_value() != expected_common)
         throw std::logic_error("Benchmark dispatched through the wrong implementation path");
+}
+
+//! \brief Observable work per accepted step, retaining exact dyadic time.
+//! \details Controller retries do not count every internal producer attempt.
+struct CarriedStepWork {
+    StepSizeType requested;
+    StepSizeType dispatched;
+    StepSizeType accepted;
+    SizeType reach_patches;
+    SizeType controller_retries;
+};
+
+//! \brief First zero-based schedule difference, including a different length.
+inline std::optional<SizeType> first_carried_work_difference(
+    const std::vector<CarriedStepWork>& legacy, const std::vector<CarriedStepWork>& common) {
+    for (SizeType i = 0u; i != legacy.size() && i != common.size(); ++i) {
+        const auto& lhs = legacy[i];
+        const auto& rhs = common[i];
+        if (lhs.requested != rhs.requested || lhs.dispatched != rhs.dispatched ||
+            lhs.accepted != rhs.accepted || lhs.reach_patches != rhs.reach_patches ||
+            lhs.controller_retries != rhs.controller_retries)
+            return i;
+    }
+    if (legacy.size() != common.size())
+        return legacy.size() < common.size() ? legacy.size() : common.size();
+    return std::nullopt;
 }
 
 } // namespace Ariadne::Benchmarking

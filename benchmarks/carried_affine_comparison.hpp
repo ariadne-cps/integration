@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -76,6 +77,7 @@ struct Result {
     SizeType steps = 0u;
     SizeType patches = 0u;
     SizeType retries = 0u;
+    std::vector<Bench::CarriedStepWork> work;
     std::optional<FloatDP> maximum_local_error;
     double nanoseconds = 0.0;
     std::string status = "ok";
@@ -549,6 +551,12 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         if (!controller && options.step_strategy == "history") {
             history.accept(proposal, accepted);
         }
+        // Record outside the step timer; preserve the exact dyadic schedule.
+        if (expected_common.has_value()) {
+            const auto dispatched = controller ? controller->last_attempt().dispatched_duration.value_or(proposal) : proposal;
+            const SizeType retries = controller ? controller->last_attempt().rejected_steps.size() : 0u;
+            result.work.push_back({proposal, dispatched, accepted, patches, retries});
+        }
         result.elapsed += accepted;
         ++result.steps;
         result.patches += patches;
@@ -577,6 +585,7 @@ struct Configuration {
     bool symbolic;
     bool directional;
     std::optional<bool> expected_common = std::nullopt;
+    std::string pair_key{};
 };
 
 template<class Options>
@@ -588,6 +597,12 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                             const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
                             const std::optional<TimedChart>& timed_chart = std::nullopt,
                             const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt) {
+    struct PairWork {
+        std::string status;
+        StepSizeType elapsed;
+        std::vector<Bench::CarriedStepWork> work;
+    };
+    std::map<std::string, PairWork> legacy_work;
     for (const auto& configuration: configurations) {
         const std::string label = problem + "/" + configuration.name + (accuracy ? "/coordinated" : "");
         if (options.profile_enabled && options.progress >= 2u) {
@@ -626,7 +641,9 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
-                        expected->retries != result.retries || expected->directional_steps != result.directional_steps ||
+                        expected->retries != result.retries ||
+                        Bench::first_carried_work_difference(expected->work, result.work).has_value() ||
+                        expected->directional_steps != result.directional_steps ||
                         expected->reconditionings != result.reconditionings ||
                         !(expected->endpoint.domain() == result.endpoint.domain()) ||
                         expected->reach_coordinate_upper.has_value() != result.reach_coordinate_upper.has_value() ||
@@ -701,6 +718,31 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     }
                 }
                 ++round; });
+        if (!configuration.pair_key.empty()) {
+            if (!configuration.expected_common.has_value())
+                throw std::logic_error("Paired carried configuration lacks a dispatch identity");
+            if (!*configuration.expected_common) {
+                if (!legacy_work.emplace(configuration.pair_key, PairWork{result.status, result.elapsed, result.work}).second)
+                    throw std::logic_error("Duplicate legacy carried comparison key");
+            } else {
+                const auto legacy = legacy_work.find(configuration.pair_key);
+                if (legacy == legacy_work.end())
+                    throw std::logic_error("Missing legacy carried comparison partner");
+                const auto difference = Bench::first_carried_work_difference(legacy->second.work, result.work);
+                const bool complete = legacy->second.status == "ok" && result.status == "ok" &&
+                                      legacy->second.elapsed == options.horizon && result.elapsed == options.horizon;
+                std::cerr << problem << "/" << configuration.pair_key << " paired-work"
+                          << " legacy-status=" << legacy->second.status << " common-status=" << result.status
+                          << " legacy-T=" << legacy->second.elapsed << " common-T=" << result.elapsed
+                          << " legacy-steps=" << legacy->second.work.size() << " common-steps=" << result.work.size()
+                          << " schedule=" << (!complete ? "incomplete" : difference ? "different" : "matched-observed")
+                          << " first-different-step=";
+                if (difference) std::cerr << *difference + 1u;
+                else std::cerr << "none";
+                std::cerr << " internal-work-and-quality=not-established" << std::endl;
+                legacy_work.erase(legacy);
+            }
+        }
         timings.add_row({problem, configuration.name, result.status, number(result.elapsed.get_d())},
                         Bench::summarize(samples));
         const auto bounds = UpperBoxType(result.endpoint.range());
@@ -829,7 +871,8 @@ void compare_ordinary(const std::string& problem, const ValidatedVectorMultivari
         const std::string policy = symbolic ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
         for (auto& path : paths) {
             configurations.push_back(Configuration{std::move(path.solver), method + "/" + path.name + "/" + policy,
-                                                   false, symbolic, false, path.name == "common"});
+                                                   false, symbolic, false, path.name == "common",
+                                                   options.path == "paired" ? method + "/" + policy : std::string{}});
         }
     }
     std::optional<CoordinatedDurationConfiguration> duration;
@@ -935,7 +978,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 const std::string path_name = path.name + "/";
                 configurations.push_back(Configuration{std::move(local),
                     method_name + evaluation_name + path_name + remainder_name + "/ordinary",
-                    orientation.has_value() || controlled_qr, symbolic_enabled, false, path.name == "common"});
+                    orientation.has_value() || controlled_qr, symbolic_enabled, false, path.name == "common",
+                    options.path == "paired" ? method_name + evaluation_name + remainder_name + "/ordinary" : std::string{}});
             }
         };
         const auto carried_properties = native(initial).properties();
