@@ -916,7 +916,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             "series-recurrence", "centre-proposal", "gronwall-certificate", "flow-assembly",
             "reconstruction", "composition", "transition", "proposal-preparation",
             "step", "producer-generation", "producer-certification", "producer-assembly",
-            "producer-completion", "producer-local-generation", "producer-local-certification",
+            "producer-completion", "producer-local-generation", "producer-local-map-preparation",
+            "producer-argument-preparation", "producer-carried-map-assembly", "producer-local-certification",
             "composition-kernel", "picard-auxiliary-integral", "picard-point-range",
             "picard-jacobian", "picard-defect-range", "picard-defect-construction"});
         static_assert(stages.size() == AffineStepProfile::stage_count);
