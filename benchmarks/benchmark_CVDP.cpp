@@ -382,7 +382,7 @@ struct Result {
 template<class State>
 Result run_trajectory(const IntegratorInterface& solver,
                       const ValidatedVectorMultivariateFunction& field, const Options& options,
-                      State& current, const std::string& diagnostic) {
+                      State& current, const std::string& diagnostic, bool expected_common) {
     Result result;
     AdaptiveStepProposal step_history(options.maximum_step, options.growth_interval);
     const auto original = current.domain();
@@ -441,6 +441,7 @@ Result run_trajectory(const IntegratorInterface& solver,
             result.status = "local-" + local_status;
             break;
         }
+        Bench::require_implementation_path(local.value(), expected_common);
         const auto duration = local.value().time_step();
         std::string compose_status;
         result.compose_ns += Bench::measure_ns([&] {
@@ -521,7 +522,7 @@ Result run_trajectory(const IntegratorInterface& solver,
 }
 
 template<class State>
-void measure(const IntegratorInterface& solver,
+void measure(const Bench::ImplementationPathTrial& path,
              const ValidatedVectorMultivariateFunction& field,
              const std::string& method, const std::string& policy, const State& initial,
              const Options& options, const Bench::Runner& runner,
@@ -545,7 +546,7 @@ void measure(const IntegratorInterface& solver,
             const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
             const ScopedFlowCompositionProfile composition_scope(
                 options.composition_profile_enabled && std::is_same_v<State,P> ? &composition_collection : nullptr);
-            measured = run_trajectory(solver,field,options,current,label); }, [&] {
+            measured = run_trajectory(*path.solver,field,options,current,label,path.name == "common"); }, [&] {
             if (expected.has_value()) {
                 const auto& prior = expected.value();
                 if (prior.status != measured.status || prior.steps != measured.steps ||
@@ -652,21 +653,21 @@ void compare(const IntegratorInterface& solver,
         const std::string selected_method = method + "/" + path.name;
         if (options.policy == "interval" || options.policy == "all" ||
             options.policy == "interval-directional") {
-            measure(*path.solver, field, selected_method, "interval", initial, options, runner,
+            measure(path, field, selected_method, "interval", initial, options, runner,
                     timings, quality, profile_report, composition_report, shape_report);
         }
         if (options.policy == "symbolic" || options.policy == "all" ||
             options.policy == "interval-directional") {
             const auto symbolic = make_taylor_function_with_remainder(initial,
                                                                       SymbolicRemainderPolicy(options.generator_budget));
-            measure(*path.solver, field, selected_method,
+            measure(path, field, selected_method,
                     "symbolic/" + std::to_string(options.generator_budget), symbolic, options, runner,
                     timings, quality, profile_report, composition_report, shape_report);
         }
         if (options.policy == "directional" || options.policy == "interval-directional" ||
             options.policy == "directional-integral") {
             const bool guarded = options.policy != "directional-integral";
-            measure(*path.solver, field, selected_method, guarded ? "directional" : "directional-integral",
+            measure(path, field, selected_method, guarded ? "directional" : "directional-integral",
                     DirectionalState(initial, guarded), options, runner, timings, quality, profile_report,
                     composition_report, shape_report);
         }
@@ -692,7 +693,7 @@ int main(int argc, const char* argv[]) {
                                                                                           }
                                                                                           return [&options, selected] { options.integrator = selected; };
                                                                                       }),
-                                                          make_valued_argument_parser("", "path", "legacy (default), common or paired",
+                                                          make_valued_argument_parser("", "path", "legacy (default), common or paired local numerical step; carried composition stays external",
     [&options](const String& value) -> VoidFunction {
         const std::string selected(value);
         if (selected != "legacy" && selected != "common" && selected != "paired")
@@ -907,6 +908,8 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
                                      " | samples=" + std::to_string(options.samples) +
                                      " | profile=" + std::string(options.profile_enabled ? "on" : "off") +
                                      " | composition profile=" + std::string(options.composition_profile_enabled ? "on" : "off") +
+                                     " | path=" + options.path +
+                                     " | path scope=local numerical step (external carried composition)" +
                                      " | step strategy=" + options.step_strategy +
                                      " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | picard order=" + std::to_string(options.picard_order) +

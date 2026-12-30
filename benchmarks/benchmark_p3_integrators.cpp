@@ -154,8 +154,7 @@ Outcome trajectory(const Solver& solver, const Workload& problem,
                 ? ValidatedIntegrationRequest(problem.field, *outcome.last, suggest(requested))
                 : ValidatedIntegrationRequest(problem.field, problem.initial, suggest(requested));
             auto step = solver.integrator->step(request);
-            if (step.parameter_partition().has_value() != (solver.path == "common"))
-                throw std::logic_error("P3 benchmark dispatched through the wrong implementation path");
+            Ariadne::Benchmarking::require_implementation_path(step, solver.path == "common");
             if (step.initial_time() != outcome.reached || !(step.time_step() > StepSizeType(0u)) ||
                 step.time_step() > requested || step.final_time() > horizon)
                 throw std::logic_error("P3 benchmark violated its time contract");

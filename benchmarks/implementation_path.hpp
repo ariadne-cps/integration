@@ -54,6 +54,14 @@ inline std::vector<ImplementationPathTrial> make_implementation_path_trials(
     return result;
 }
 
+//! \brief Refuse a mislabeled successful numerical or carried step.
+//! \details Static common-path qualification publishes partition evidence;
+//! legacy dispatch does not. Call outside the application stage timers.
+inline void require_implementation_path(const ValidatedIntegrationStep& step, bool expected_common) {
+    if (step.parameter_partition().has_value() != expected_common)
+        throw std::logic_error("Benchmark dispatched through the wrong implementation path");
+}
+
 } // namespace Ariadne::Benchmarking
 
 #endif

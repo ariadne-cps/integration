@@ -180,7 +180,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                   bool affine = true, bool symbolic = false, bool directional = false,
                   const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
                   const std::optional<TimedChart>& timed_chart = std::nullopt,
-                  const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt) {
+                  const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt,
+                  std::optional<bool> expected_common = std::nullopt) {
     if (timed_chart && (!symbolic || directional || (affine && !accuracy))) {
         throw std::invalid_argument("Timed benchmark requires ordinary symbolic continuation");
     }
@@ -460,6 +461,8 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         if (!(accepted > StepSizeType(0u)) || accepted > proposal || patches == 0u) {
             throw std::runtime_error("Invalid accepted carried affine step");
         }
+        if (expected_common.has_value())
+            Bench::require_implementation_path(*new_step, *expected_common);
         if (new_step->has_affine_continuation() != affine ||
             (new_step->symbolic_continuation() != nullptr) != symbolic ||
             new_step->initial_time() != initial_time + result.elapsed ||
@@ -618,6 +621,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         bool affine;
         bool symbolic;
         bool directional;
+        std::optional<bool> expected_common = std::nullopt;
     };
     std::vector<Configuration> configurations;
     const bool matrix = options.integrator == "continuation-comparison";
@@ -661,7 +665,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 const std::string path_name = path.name + "/";
                 configurations.push_back(Configuration{std::move(local),
                     method_name + evaluation_name + path_name + remainder_name + "/ordinary",
-                    orientation.has_value() || controlled_qr, symbolic_enabled, false});
+                    orientation.has_value() || controlled_qr, symbolic_enabled, false, path.name == "common"});
             }
         };
         const auto carried_properties = native(initial).properties();
@@ -788,7 +792,8 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 const IntegrationDetail::ScopedAffineStepProfile scope(options.profile_enabled ? &affine_profile : nullptr);
                 const IntegrationDetail::ScopedSweepingStepProfile sweeping_scope(options.profile_enabled ? &sweeping_profile : nullptr);
                 result = trajectory(field, initial, options, *configuration.solver, label, safety,
-                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart, reconditioning); }, [&] {
+                                    configuration.affine, configuration.symbolic, configuration.directional, accuracy, timed_chart,
+                                    reconditioning, configuration.expected_common); }, [&] {
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||

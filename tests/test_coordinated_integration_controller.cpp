@@ -455,6 +455,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                     }
                 };
                 check(first);
+                Ariadne::Benchmarking::require_implementation_path(first, path.name == "common");
+                ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
+                    Ariadne::Benchmarking::require_implementation_path(first, path.name != "common"));
                 const auto second = controller.step(*path.solver,
                     ValidatedIntegrationRequest(field, first, suggest(cap)));
                 check(second);
