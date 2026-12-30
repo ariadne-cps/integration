@@ -1024,12 +1024,14 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 next.evolve_model()(Vector<NativeParameterTestDPBounds>{sample})[0u]));
         }
 
-        // With the correctly centred proposal, h=1/2 is no longer
-        // necessarily inadmissible. At h=2 even the widened degree-one
-        // centre proposal cannot contain exp(2), the endpoint from x=1.
-        // Establish that independently of the self-inclusion checker.
+        // A degree-one field differential produces a degree-two flow jet.
+        // At h=4 the proposal time radius is 6. For x'=x its polynomial
+        // is c + dx + c*t + dx*t + c*t*t/2, with c=129/128
+        // and |dx|<=1/64 on the widened state chart. Its upper bound
+        // is at most 25*c+7/64 < 26 < exp(4), the endpoint from x=1.
+        // Establish the exclusion using the actual proposal as well.
         const ExactBoxType narrow{{1.0_x, 1.015625_x}};
-        const StepSizeType impossible_duration(2u);
+        const StepSizeType impossible_duration(4u);
         const SeriesFlowChart impossible_chart{narrow, ExactIntervalType(0u, impossible_duration), ExactBoxType(0u)};
         const auto proposal = self_bounding_series_proposal(impossible_chart,
             classical_series_centre_derivatives(field, impossible_chart, 1u), sweeper);
@@ -10632,15 +10634,16 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
                 solver.step_native(request.with_native_mp_bounding_box(too_small), limit));
 
-            // The same analytic counterexample as in DP: at h=2,
-            // exp(2) lies outside the centred degree-one proposal.
+            // The same analytic counterexample as in DP: at h=4,
+            // exp(4) lies outside the centred degree-two flow proposal
+            // produced from the degree-one field differential.
             // A loose tolerance must not bypass the existence test.
             TaylorSeriesBounderIntegrator loose(StepMaximumError(100.0), Order(1u));
             loose.set_function_factory(factory);
             const auto state_coordinate = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
             const ValidatedVectorMultivariateFunction exponential(EffectiveVectorMultivariateFunction{state_coordinate});
             const ExactBoxType narrow{{1.0_x, 1.015625_x}};
-            const StepSizeType impossible_duration(2u);
+            const StepSizeType impossible_duration(4u);
             const auto bad = NumericalProducerTestAccess::fixed_request(
                 ValidatedIntegrationRequest(exponential, narrow, suggest(impossible_duration)));
             ARIADNE_TESTING_EXPECT_THROWS(FlowTimeStepException,
