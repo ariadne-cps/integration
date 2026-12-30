@@ -402,7 +402,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const SymbolicRemainderPolicy symbolic_policy(32u);
         const auto symbolic = make_taylor_function_with_remainder(initial, symbolic_policy);
         const StepSizeType cap(0.00390625_x);
-        const FloatDP target(0.05, dp);
+        const FloatDP target(ExactDouble(0.05), dp);
         const CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>(7u, target),
                                        std::vector<FloatDP>(7u, target)},
