@@ -36,6 +36,9 @@ enum class AffineProfileStage : std::size_t {
     ProducerAssembly,
     ProducerCompletion,
     ProducerLocalGeneration,
+    ProducerLocalMapPreparation,
+    ProducerArgumentPreparation,
+    ProducerCarriedMapAssembly,
     ProducerLocalCertification,
     CompositionKernel,
     PicardAuxiliary,
@@ -213,6 +216,12 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
             return "producer-completion";
         case AffineProfileStage::ProducerLocalGeneration:
             return "producer-local-generation";
+        case AffineProfileStage::ProducerLocalMapPreparation:
+            return "producer-local-map-preparation";
+        case AffineProfileStage::ProducerArgumentPreparation:
+            return "producer-argument-preparation";
+        case AffineProfileStage::ProducerCarriedMapAssembly:
+            return "producer-carried-map-assembly";
         case AffineProfileStage::ProducerLocalCertification:
             return "producer-local-certification";
         case AffineProfileStage::CompositionKernel:

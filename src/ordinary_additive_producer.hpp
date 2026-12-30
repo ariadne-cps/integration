@@ -217,6 +217,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             // independently generated endpoint, or a single immutable point.
             // Forward restriction, composition and acceptance remain common.
             auto local_value = [&]() -> Maps {
+                AffineProfileTimer local_map_timer(AffineProfileStage::ProducerLocalMapPreparation);
                 if constexpr (requires { native->native_maps(); }) {
                     return native->native_maps();
                 } else {
@@ -232,6 +233,7 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
             }();
             auto local = std::make_shared<const Maps>(std::move(local_value));
             const auto composition = [&]() -> std::shared_ptr<const Composition> {
+                AffineProfileTimer argument_timer(AffineProfileStage::ProducerArgumentPreparation);
                 if (!request.has_initial_mapping() || symbolic) return nullptr;
                 std::vector<TypedNativeParameterAdditiveBranch<Model>> branches;
                 if constexpr (requires { native->native_maps(); }) {
@@ -247,7 +249,11 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     std::move(branches), native_additive_branch(local->endpoint, mapping, parameters,
                         std::nullopt, std::nullopt, request.conditioning())});
             }();
-            auto composed = composition ? std::optional<Maps>(prepare_native_additive_maps(*composition)) : std::nullopt;
+            auto composed = [&]() -> std::optional<Maps> {
+                if (!composition) return std::nullopt;
+                AffineProfileTimer assembly_timer(AffineProfileStage::ProducerCarriedMapAssembly);
+                return prepare_native_additive_maps(*composition);
+            }();
             const SizeType carried_time = request.has_initial_mapping() ? mapping.argument_size() : time_index;
             const StepSizeType offset = request.has_explicit_time() && !layout.elapsed_time_last
                 ? StepSizeType(0u) : request.initial_time();
