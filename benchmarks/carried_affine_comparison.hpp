@@ -73,6 +73,7 @@ struct Result {
     StepSizeType maximum_step{0u};
     SizeType steps = 0u;
     SizeType patches = 0u;
+    SizeType retries = 0u;
     double nanoseconds = 0.0;
     std::string status = "ok";
     std::optional<FloatDP> reach_coordinate_upper;
@@ -273,6 +274,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
                 std::cerr << label << ": " << error.what() << std::endl;
             }
         });
+        if (controller) {
+            result.retries += controller->last_attempt().rejected_steps.size();
+        }
         if (step_profile) {
             using Event = IntegrationDetail::AffineProfileEvent;
             const auto delta = [&](Event event) {
@@ -782,7 +786,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                 if (expected && options.time_budget_seconds == 0u) {
                     if (expected->status != result.status || expected->elapsed != result.elapsed ||
                         expected->steps != result.steps || expected->patches != result.patches ||
-                        expected->directional_steps != result.directional_steps ||
+                        expected->retries != result.retries || expected->directional_steps != result.directional_steps ||
                         expected->reconditionings != result.reconditionings ||
                         !(expected->endpoint.domain() == result.endpoint.domain()) ||
                         expected->reach_coordinate_upper.has_value() != result.reach_coordinate_upper.has_value() ||
@@ -961,7 +965,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
         }
         const double mean = result.steps == 0u ? 0.0 : result.elapsed.get_d() / static_cast<double>(result.steps);
         quality.add_row({problem, configuration.name, result.status, number(result.elapsed.get_d()),
-                         std::to_string(result.steps), std::to_string(result.patches), number(result.minimum_step.get_d()),
+                         std::to_string(result.steps), std::to_string(result.retries), std::to_string(result.patches), number(result.minimum_step.get_d()),
                          number(mean), number(result.maximum_step.get_d()), number(width.get_d()),
                          number(native(result.endpoint).error().raw().get_d()), mass_lower, mass_upper, mass_width,
                          verified, endpoint_text.str(), generators, std::to_string(result.directional_steps),
@@ -971,7 +975,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
 }
 
 inline Bench::Table quality_table() {
-    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}, {"Generators"}, {"Directional steps"}, {"Direction"}, {"Direct direction width"}, {"Certified direction width"}, {"Projected mass width"}, {"Certified mass width"}, {"Certified mass verified"}, {"Reach safety upper"}, {"Safety verified"}}, Bench::TableOptions::ruled());
+    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Retries"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}, {"Generators"}, {"Directional steps"}, {"Direction"}, {"Direct direction width"}, {"Certified direction width"}, {"Projected mass width"}, {"Certified mass width"}, {"Certified mass verified"}, {"Reach safety upper"}, {"Safety verified"}}, Bench::TableOptions::ruled());
 }
 
 } // namespace Ariadne::AffineBenchmark

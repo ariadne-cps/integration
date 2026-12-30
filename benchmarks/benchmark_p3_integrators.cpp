@@ -40,7 +40,7 @@
 
 #include "common.hpp"
 #include "../src/affine_step_profile.hpp"
-#include "../src/numerical_producer.hpp"
+#include "implementation_path.hpp"
 
 using namespace Ariadne;
 using namespace Ariadne::IntegrationDetail;
@@ -54,19 +54,23 @@ constexpr unsigned step_budget = 256u;
 
 struct Solver {
     std::string name;
+    std::string path;
     std::unique_ptr<IntegratorBase> integrator;
 };
 
-std::vector<Solver> solvers() {
+std::vector<Solver> solvers(const std::string& selected_path) {
     std::vector<Solver> result;
+    const auto append = [&](const std::string& name, const IntegratorBase& prototype) {
+        auto paths = Ariadne::Benchmarking::make_implementation_path_trials(prototype, selected_path);
+        for (auto& path : paths)
+            result.push_back({name, path.name, std::move(path.solver)});
+    };
     for (auto& entry : IntegratorBenchmark::make_all_integrators(tolerance))
-        result.push_back({entry.key, std::move(entry.integrator)});
-    result.push_back({"exponential-series", std::make_unique<ExponentialSeriesIntegrator>(
-        StepMaximumError(tolerance), SpacialOrder(6u), TemporalOrder(8u))});
-    result.push_back({"posterior-taylor", std::make_unique<PosteriorTaylorIntegrator>(
-        StepMaximumError(tolerance), SpacialOrder(6u), TemporalOrder(6u))});
-    for (auto& solver : result)
-        NumericalProducerTestAccess::enable(*solver.integrator, 0u, ParameterPartitionPolicy::STATIC);
+        append(entry.key, *entry.integrator);
+    const ExponentialSeriesIntegrator exponential(StepMaximumError(tolerance), SpacialOrder(6u), TemporalOrder(8u));
+    append("exponential-series", exponential);
+    const PosteriorTaylorIntegrator posterior(StepMaximumError(tolerance), SpacialOrder(6u), TemporalOrder(6u));
+    append("posterior-taylor", posterior);
     return result;
 }
 
@@ -150,6 +154,8 @@ Outcome trajectory(const Solver& solver, const Workload& problem,
                 ? ValidatedIntegrationRequest(problem.field, *outcome.last, suggest(requested))
                 : ValidatedIntegrationRequest(problem.field, problem.initial, suggest(requested));
             auto step = solver.integrator->step(request);
+            if (step.parameter_partition().has_value() != (solver.path == "common"))
+                throw std::logic_error("P3 benchmark dispatched through the wrong implementation path");
             if (step.initial_time() != outcome.reached || !(step.time_step() > StepSizeType(0u)) ||
                 step.time_step() > requested || step.final_time() > horizon)
                 throw std::logic_error("P3 benchmark violated its time contract");
@@ -207,7 +213,7 @@ void widths(const Outcome& outcome) {
 
 void measure(const Solver& solver, const Workload& problem,
              const StepSizeType& horizon, const StepSizeType& cap) {
-    std::cerr << "[P3] " << solver.name << " / " << problem.name
+    std::cerr << "[P3] " << solver.name << " / " << solver.path << " / " << problem.name
               << " / horizon=" << horizon.get_d() << " / profile\n";
     AffineStepProfile profile;
     const auto baseline = [&] {
@@ -219,7 +225,7 @@ void measure(const Solver& solver, const Workload& problem,
               << ", reached=" << baseline.reached.get_d() << '/' << horizon.get_d() << '\n';
     std::vector<double> timings;
     for (unsigned i = 0u; i != samples; ++i) {
-        std::cerr << "[P3] " << solver.name << " / " << problem.name
+        std::cerr << "[P3] " << solver.name << " / " << solver.path << " / " << problem.name
                   << " / horizon=" << horizon.get_d() << " / repetition "
                   << i+1u << '/' << samples << '\n';
         const auto start = Clock::now();
@@ -231,7 +237,7 @@ void measure(const Solver& solver, const Workload& problem,
         verify(problem, result);
     }
     std::sort(timings.begin(), timings.end());
-    std::cout << solver.name << ',' << problem.name << ',' << horizon.get_d() << ',' << cap.get_d()
+    std::cout << solver.name << ',' << solver.path << ',' << problem.name << ',' << horizon.get_d() << ',' << cap.get_d()
               << ',' << tolerance << ',' << baseline.status << ',' << baseline.reached.get_d()
               << ',' << baseline.steps << ',' << baseline.shortened << ',';
     if (baseline.last) {
@@ -250,12 +256,13 @@ struct Selection {
     std::optional<std::string> method;
     std::optional<std::string> problem;
     std::optional<std::string> horizon;
+    std::string path = "common";
     bool list = false;
 };
 
 void usage() {
     std::cerr << "Usage: benchmark_p3_integrators [--list] [--method NAME]"
-                 " [--case NAME] [--horizon 0.125|0.5]\n";
+                 " [--case NAME] [--horizon 0.125|0.5] [--path legacy|common|paired]\n";
 }
 } // namespace
 
@@ -271,7 +278,7 @@ int main(int argc, char** argv) {
             selection.list = true;
             continue;
         }
-        if (option != "--method" && option != "--case" && option != "--horizon") {
+        if (option != "--method" && option != "--case" && option != "--horizon" && option != "--path") {
             usage();
             return 2;
         }
@@ -282,7 +289,12 @@ int main(int argc, char** argv) {
         const std::string value(argv[++i]);
         if (option == "--method") selection.method = value;
         else if (option == "--case") selection.problem = value;
-        else selection.horizon = value;
+        else if (option == "--horizon") selection.horizon = value;
+        else selection.path = value;
+    }
+    if (selection.path != "legacy" && selection.path != "common" && selection.path != "paired") {
+        usage();
+        return 2;
     }
     if (selection.horizon && *selection.horizon != "0.125" && *selection.horizon != "0.5") {
         usage();
@@ -292,15 +304,15 @@ int main(int argc, char** argv) {
     std::cout << std::setprecision(std::numeric_limits<double>::max_digits10);
     std::cerr << std::setprecision(std::numeric_limits<double>::max_digits10);
     if (selection.list)
-        std::cout << "method,case,horizon,cap,configured_local_tolerance\n";
+        std::cout << "method,path,case,horizon,cap,configured_local_tolerance\n";
     else
-        std::cout << "method,case,horizon,cap,configured_local_tolerance,status,reached,steps,shortened_steps,"
+        std::cout << "method,path,case,horizon,cap,configured_local_tolerance,status,reached,steps,shortened_steps,"
                      "max_carried_reach_error,carried_endpoint_error,tube_widths,endpoint_widths,median_us,"
                      "euler_adaptive_lipschitz_reduced,euler_adaptive_contraction_rejected,euler_fixed_lipschitz_rejected,"
                      "euler_fixed_contraction_rejected,all_producer_retries\n";
     std::cout << std::flush;
     std::size_t selected = 0u;
-    for (const auto& solver : solvers()) {
+    for (const auto& solver : solvers(selection.path)) {
         if (selection.method && *selection.method != solver.name) continue;
         for (const auto& problem : workloads()) {
             if (selection.problem && *selection.problem != problem.name) continue;
@@ -310,7 +322,7 @@ int main(int argc, char** argv) {
                 ++selected;
                 const StepSizeType cap(0.03125_x);
                 if (selection.list)
-                    std::cout << solver.name << ',' << problem.name << ',' << horizon_name
+                    std::cout << solver.name << ',' << solver.path << ',' << problem.name << ',' << horizon_name
                               << ',' << cap.get_d() << ',' << tolerance << '\n';
                 else
                     measure(solver, problem, horizon, cap);

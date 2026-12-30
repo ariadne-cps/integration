@@ -9,6 +9,7 @@
  */
 
 #include <memory>
+#include <vector>
 
 #include "function/taylor_multifunction.hpp"
 #include "integration/multifunction_integrator.hpp"
@@ -16,6 +17,7 @@
 #include "logging/test_runner.hpp"
 
 #include "ariadne-integration.hpp"
+#include "../benchmarks/implementation_path.hpp"
 #include "ariadne-testing.hpp"
 #include "common_equation_producers.hpp"
 
@@ -366,6 +368,80 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                     ARIADNE_TESTING_EXPECT_EQUAL(fixed.model().error().raw(), radius);
                 }
             }
+        }
+    }
+
+    //! \brief Exercise legacy/common benchmark paths with LALO20 coordinated symbolic accuracy.
+    void test_lalo20_paired_legacy_common_paths() {
+        const SizeType arity = 7u;
+        const auto x1 = EffectiveScalarMultivariateFunction::coordinate(arity, 0u);
+        const auto x2 = EffectiveScalarMultivariateFunction::coordinate(arity, 1u);
+        const auto x3 = EffectiveScalarMultivariateFunction::coordinate(arity, 2u);
+        const auto x4 = EffectiveScalarMultivariateFunction::coordinate(arity, 3u);
+        const auto x5 = EffectiveScalarMultivariateFunction::coordinate(arity, 4u);
+        const auto x6 = EffectiveScalarMultivariateFunction::coordinate(arity, 5u);
+        const auto x7 = EffectiveScalarMultivariateFunction::coordinate(arity, 6u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            (14*x3-9*x1)/10, (25*x5-15*x2)/10, (6*x7-8*x2*x3)/10,
+            2-13*x3*x4/10, 7*x1/10-x4*x5, (3*x1-31*x6)/10,
+            (18*x6-15*x2*x7)/10});
+        const ExactBoxType chart{{1.19_x,1.21_x},{1.04_x,1.06_x},{1.49_x,1.51_x},
+                                 {2.39_x,2.41_x},{0.99_x,1.01_x},{0.09_x,0.11_x},
+                                 {0.44_x,0.46_x}};
+        const Sweeper<FloatDP> carried_sweeper = GradedSweeper<FloatDP>(dp, 6u);
+        const auto initial = ValidatedVectorMultivariateTaylorFunctionModelDP::identity(chart, carried_sweeper);
+        const SymbolicRemainderPolicy symbolic_policy(32u);
+        const auto symbolic = make_taylor_function_with_remainder(initial, symbolic_policy);
+        const StepSizeType cap(0.00390625_x);
+        const FloatDP target(0.05_x, dp);
+        const CoordinatedAccuracyConfiguration settings{
+            CoordinatedAccuracyTargets{std::vector<FloatDP>(7u, target),
+                                       std::vector<FloatDP>(7u, target)},
+            2u, true, CoordinatedDurationConfiguration{cap, 2u}, std::nullopt};
+        GradedTaylorSeriesIntegrator prototype(StepMaximumError(1e-7));
+        prototype.set_minimum_spacial_order(5u);
+        prototype.set_maximum_spacial_order(5u);
+        prototype.set_minimum_temporal_order(5u);
+        prototype.set_maximum_temporal_order(5u);
+        prototype.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+        prototype.set_remainder_policy(symbolic_policy);
+
+        auto paths = Ariadne::Benchmarking::make_implementation_path_trials(prototype, "paired");
+        ARIADNE_TESTING_EXPECT_EQUAL(paths.size(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(paths[0u].name, std::string("legacy"));
+        ARIADNE_TESTING_EXPECT_EQUAL(paths[1u].name, std::string("common"));
+        for (const auto& path : paths) {
+            CoordinatedIntegrationController controller(settings);
+            const auto first = controller.step(*path.solver,
+                ValidatedIntegrationRequest(field, symbolic, suggest(cap)));
+            const auto check = [&](const ValidatedIntegrationStep& result) {
+                const auto report = controller.last_attempt_summary();
+                ARIADNE_TESTING_PROVE(report.accepted);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), true);
+                ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition().has_value(), path.name == "common");
+                ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
+                ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets.size(), 7u);
+                ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->certified_physical_errors.size(), 7u);
+                for (SizeType i = 0u; i != 7u; ++i) {
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets[i], target);
+                    ARIADNE_TESTING_PROVE(report.endpoint->certified_physical_errors[i] <= target);
+                }
+                ARIADNE_TESTING_REQUIRE(!report.reaches.empty());
+                for (const auto& reach : report.reaches) {
+                    ARIADNE_TESTING_PROVE(reach.complete);
+                    ARIADNE_TESTING_EXPECT_EQUAL(reach.physical_targets.size(), 7u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(reach.certified_physical_errors.size(), 7u);
+                    for (SizeType i = 0u; i != 7u; ++i)
+                        ARIADNE_TESTING_PROVE(reach.certified_physical_errors[i] <= target);
+                }
+            };
+            check(first);
+            const auto second = controller.step(*path.solver,
+                ValidatedIntegrationRequest(field, first, suggest(cap)));
+            check(second);
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
+            ARIADNE_TESTING_PROVE(second.final_time() > first.final_time());
         }
     }
 
@@ -1477,6 +1553,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);

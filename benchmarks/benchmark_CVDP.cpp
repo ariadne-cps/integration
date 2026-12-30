@@ -36,6 +36,7 @@
 
 #include "../src/directional_flow.hpp"
 #include "carried_affine_comparison.hpp"
+#include "implementation_path.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
 #include "integration/exponential_series_integrator.hpp"
@@ -78,6 +79,7 @@ StepSizeType parse_duration(const String& value) {
 struct Options {
     std::string integrator = "all";
     std::string policy = "all";
+    std::string path = "legacy";
     StepSizeType horizon{7u};
     StepSizeType maximum_step = arch_step_cap();
     unsigned maximum_steps = 1000000u;
@@ -645,23 +647,29 @@ void compare(const IntegratorInterface& solver,
              Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
              Bench::Table& composition_report, Bench::Table& shape_report) {
     const auto initial = initial_state();
-    if (options.policy == "interval" || options.policy == "all" ||
-        options.policy == "interval-directional") {
-        measure(solver, field, method, "interval", initial, options, runner, timings, quality, profile_report, composition_report, shape_report);
-    }
-    if (options.policy == "symbolic" || options.policy == "all" ||
-        options.policy == "interval-directional") {
-        const auto symbolic = make_taylor_function_with_remainder(initial,
-                                                                  SymbolicRemainderPolicy(options.generator_budget));
-        measure(solver, field, method, "symbolic/" + std::to_string(options.generator_budget),
-                symbolic, options, runner, timings, quality, profile_report, composition_report, shape_report);
-    }
-    if (options.policy == "directional" || options.policy == "interval-directional" ||
-        options.policy == "directional-integral") {
-        const bool guarded = options.policy != "directional-integral";
-        measure(solver, field, method, guarded ? "directional" : "directional-integral",
-                DirectionalState(initial, guarded), options, runner, timings, quality, profile_report,
-                composition_report, shape_report);
+    const auto paths = Bench::make_implementation_path_trials(solver, options.path);
+    for (const auto& path : paths) {
+        const std::string selected_method = method + "/" + path.name;
+        if (options.policy == "interval" || options.policy == "all" ||
+            options.policy == "interval-directional") {
+            measure(*path.solver, field, selected_method, "interval", initial, options, runner,
+                    timings, quality, profile_report, composition_report, shape_report);
+        }
+        if (options.policy == "symbolic" || options.policy == "all" ||
+            options.policy == "interval-directional") {
+            const auto symbolic = make_taylor_function_with_remainder(initial,
+                                                                      SymbolicRemainderPolicy(options.generator_budget));
+            measure(*path.solver, field, selected_method,
+                    "symbolic/" + std::to_string(options.generator_budget), symbolic, options, runner,
+                    timings, quality, profile_report, composition_report, shape_report);
+        }
+        if (options.policy == "directional" || options.policy == "interval-directional" ||
+            options.policy == "directional-integral") {
+            const bool guarded = options.policy != "directional-integral";
+            measure(*path.solver, field, selected_method, guarded ? "directional" : "directional-integral",
+                    DirectionalState(initial, guarded), options, runner, timings, quality, profile_report,
+                    composition_report, shape_report);
+        }
     }
 }
 
@@ -684,7 +692,14 @@ int main(int argc, const char* argv[]) {
                                                                                           }
                                                                                           return [&options, selected] { options.integrator = selected; };
                                                                                       }),
-                                                          make_valued_argument_parser("", "policy", "interval, symbolic, all, directional, interval-directional or directional-integral",
+                                                          make_valued_argument_parser("", "path", "legacy (default), common or paired",
+    [&options](const String& value) -> VoidFunction {
+        const std::string selected(value);
+        if (selected != "legacy" && selected != "common" && selected != "paired")
+            throw std::invalid_argument("Unknown CVDP implementation path");
+        return [&options, selected] { options.path = selected; };
+    }),
+make_valued_argument_parser("", "policy", "interval, symbolic, all, directional, interval-directional or directional-integral",
                                                                                       [&options](const String& value) -> VoidFunction {
                                                                                           const std::string selected(value);
                                                                                           if (selected != "all" && selected != "interval" && selected != "symbolic" &&
@@ -825,11 +840,17 @@ int main(int argc, const char* argv[]) {
             return 0;
         }
         const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
+        if (options.path != "legacy" &&
+            (options.policy == "directional" || options.policy == "interval-directional" ||
+             options.policy == "directional-integral"))
+            throw std::invalid_argument("Common/paired comparison excludes directional configurations");
         if (matrix || options.integrator == "affine-comparison" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
             options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
+            if (options.path != "legacy")
+                throw std::invalid_argument("Common/paired comparison excludes affine continuation configurations");
             if (options.policy != (matrix ? "all" : "interval") || options.composition_profile_enabled) {
                 throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval; disable separate diagnostics");
             }

@@ -33,6 +33,7 @@
 #include <string>
 
 #include "carried_affine_comparison.hpp"
+#include "implementation_path.hpp"
 #include "integration/integrator.hpp"
 
 #include "ariadne-benchmarking.hpp"
@@ -90,6 +91,7 @@ struct Options {
     unsigned time_budget_seconds = 0u;
     unsigned generator_budget = 32u;
     std::string policy = "interval";
+    std::string path = "legacy";
     std::string carried_sweeper = "graded6";
     bool unified_implementation = false;
     std::optional<double> sweep_budget;
@@ -240,7 +242,14 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.equation_chart = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinary or graded-taylor-series-qr selectors), or all (continuation matrix)",
+                                                            make_valued_argument_parser("", "path", "legacy (default), common or paired",
+    [&options](const String& value) -> VoidFunction {
+        const std::string selected(value);
+        if (selected != "legacy" && selected != "common" && selected != "paired")
+            throw std::invalid_argument("Unknown LALO20 implementation path");
+        return [&options, selected] { options.path = selected; };
+    }),
+make_valued_argument_parser("", "policy", "interval (default), symbolic (ordinary or graded-taylor-series-qr selectors), or all (continuation matrix)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "interval" && selected != "symbolic" && selected != "all") {
@@ -491,6 +500,12 @@ int main(int argc, const char* argv[]) {
                               options.integrator == "graded-taylor-series" ||
                               options.integrator == "exponential-series";
         const bool controlled = ordinary || options.integrator == "graded-taylor-series-qr";
+        if (options.path != "legacy" &&
+            (!ordinary || options.affine_geometry != "none" || options.affine_prediction ||
+             options.affine_scalar_prediction || options.spatial_limit.has_value() ||
+             options.parameter_cap.has_value() || options.equation_chart != "autonomous")) {
+            throw std::invalid_argument("Common/paired comparison requires an ordinary autonomous non-affine configuration; coordinated accuracy settings are retained");
+        }
         std::optional<AffineBenchmark::TimedChart> timed_chart;
         if (options.equation_chart != "autonomous") {
             if (options.policy != "symbolic" ||
@@ -627,7 +642,7 @@ int main(int argc, const char* argv[]) {
                                      " | carried sweeper=" + options.carried_sweeper +
                                      " | sweeper implementation=" + (options.unified_implementation ? "unified" : "legacy") +
                                      " | step strategy=" + options.step_strategy + " | growth interval=" + std::to_string(options.growth_interval) +
-                                     " | early cutoff=on" +
+                                     " | path=" + options.path + " | early cutoff=on" +
                                      (extended ? " | affine geometry=" + options.affine_geometry +
                                                      " | affine evaluation=" + (options.affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE ? "original-procedure" : "transformed-function") +
                                                      " | affine prediction=" + (options.affine_prediction ? "on" : "off") +
