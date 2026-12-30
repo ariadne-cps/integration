@@ -385,9 +385,15 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             (14*x3-9*x1)/10, (25*x5-15*x2)/10, (6*x7-8*x2*x3)/10,
             2-13*x3*x4/10, 7*x1/10-x4*x5, (3*x1-31*x6)/10,
             (18*x6-15*x2*x7)/10});
-        const ExactBoxType chart{{1.19_x,1.21_x},{1.04_x,1.06_x},{1.49_x,1.51_x},
-                                 {2.39_x,2.41_x},{0.99_x,1.01_x},{0.09_x,0.11_x},
-                                 {0.44_x,0.46_x}};
+        // ExactBoxType endpoints must be exactly representable dyadics;
+        // these outward bounds closely enclose the decimal LALO20 chart.
+        const ExactBoxType chart{{1.189453125_x,1.2109375_x},
+                                 {1.0390625_x,1.060546875_x},
+                                 {1.4892578125_x,1.5107421875_x},
+                                 {2.3896484375_x,2.41015625_x},
+                                 {0.9892578125_x,1.0107421875_x},
+                                 {0.08984375_x,0.1103515625_x},
+                                 {0.439453125_x,0.4609375_x}};
         // Coordinated reach/endpoint composition budgets require a carried
         // graded-threshold policy, as in LALO20's accepted benchmark modes.
         const Sweeper<FloatDP> carried_sweeper =
@@ -396,7 +402,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const SymbolicRemainderPolicy symbolic_policy(32u);
         const auto symbolic = make_taylor_function_with_remainder(initial, symbolic_policy);
         const StepSizeType cap(0.00390625_x);
-        const FloatDP target(0.05_x, dp);
+        const FloatDP target(0.05, dp);
         const CoordinatedAccuracyConfiguration settings{
             CoordinatedAccuracyTargets{std::vector<FloatDP>(7u, target),
                                        std::vector<FloatDP>(7u, target)},
