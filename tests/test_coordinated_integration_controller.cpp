@@ -388,7 +388,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const ExactBoxType chart{{1.19_x,1.21_x},{1.04_x,1.06_x},{1.49_x,1.51_x},
                                  {2.39_x,2.41_x},{0.99_x,1.01_x},{0.09_x,0.11_x},
                                  {0.44_x,0.46_x}};
-        const Sweeper<FloatDP> carried_sweeper = GradedSweeper<FloatDP>(dp, 6u);
+        // Coordinated reach/endpoint composition budgets require a carried
+        // graded-threshold policy, as in LALO20's accepted benchmark modes.
+        const Sweeper<FloatDP> carried_sweeper =
+            GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(1e-9, dp));
         const auto initial = ValidatedVectorMultivariateTaylorFunctionModelDP::identity(chart, carried_sweeper);
         const SymbolicRemainderPolicy symbolic_policy(32u);
         const auto symbolic = make_taylor_function_with_remainder(initial, symbolic_policy);
