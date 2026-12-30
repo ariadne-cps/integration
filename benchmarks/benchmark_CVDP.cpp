@@ -35,6 +35,7 @@
 #include <utility>
 
 #include "../src/directional_flow.hpp"
+#include "application_fixtures.hpp"
 #include "carried_affine_comparison.hpp"
 #include "implementation_path.hpp"
 #include "integration/adaptive_step_proposal.hpp"
@@ -100,19 +101,7 @@ struct Options {
     unsigned growth_interval = 4u;
 };
 
-//! \brief CVDP23 physical field, with fixed b=1 and mu=2.
-//! \details ARCH suite/nln/CVDP23.hpp at 24e923754fe29f6675b22027a10d356dbc89d0ae.
-ValidatedVectorMultivariateFunction coupled_van_der_pol() {
-    const auto x1 = EffectiveScalarMultivariateFunction::coordinate(4u, 0u);
-    const auto y1 = EffectiveScalarMultivariateFunction::coordinate(4u, 1u);
-    const auto x2 = EffectiveScalarMultivariateFunction::coordinate(4u, 2u);
-    const auto y2 = EffectiveScalarMultivariateFunction::coordinate(4u, 3u);
-    const auto coupling = x2 - x1;
-    const EffectiveVectorMultivariateFunction field = {
-        y1, 2 * (1 - sqr(x1)) * y1 + coupling - x1,
-        y2, 2 * (1 - sqr(x2)) * y2 - coupling - x2};
-    return field;
-}
+using ApplicationBenchmark::coupled_van_der_pol;
 
 //! \brief Printable names of the internal profiling categories.
 const char* profile_stage_name(ExponentialProfileStage stage) {
@@ -283,16 +272,8 @@ void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
     }
 }
 
-//! \brief Full ARCH initial box, outward-rounded to dyadic DP endpoints.
 P initial_state() {
-    const X x_lower = X(5u, dp) / X(4u, dp);
-    const X x_upper = X(31u, dp) / X(20u, dp);
-    const X y_lower = X(47u, dp) / X(20u, dp);
-    const X y_upper = X(49u, dp) / X(20u, dp);
-    const IntervalDomainType x(x_lower.lower_raw(), x_upper.upper_raw());
-    const IntervalDomainType y(y_lower.lower_raw(), y_upper.upper_raw());
-    const ExactBoxType domain{x, y, x, y};
-    return P::identity(domain, GradedSweeper<FloatDP>(dp, 6u));
+    return ApplicationBenchmark::cvdp_initial_state();
 }
 
 //! \brief Give singleton physical axes a small enclosing interval for local scaling.

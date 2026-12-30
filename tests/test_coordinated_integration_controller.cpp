@@ -17,6 +17,7 @@
 #include "logging/test_runner.hpp"
 
 #include "ariadne-integration.hpp"
+#include "../benchmarks/application_fixtures.hpp"
 #include "../benchmarks/implementation_path.hpp"
 #include "ariadne-testing.hpp"
 #include "common_equation_producers.hpp"
@@ -555,6 +556,63 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
                 ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
             }
+        }
+    }
+
+    //! \brief Exercise actual CVDP/ROBE25 physical fixtures without running a performance benchmark.
+    void test_application_carried_paths() {
+        const auto check_problem = [&](const ValidatedVectorMultivariateFunction& field,
+                                       const ValidatedVectorMultivariateFunctionPatch& mapping,
+                                       double tolerance, const StepSizeType& cap, bool conserve_mass) {
+            const GradedTaylorSeriesIntegrator prototype{StepMaximumError(tolerance)};
+            const auto chart = mapping.domain();
+            for (bool symbolic : {false, true}) {
+                auto trials = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "paired", symbolic, 32u);
+                ARIADNE_TESTING_REQUIRE(trials.size() == 2u);
+                for (const auto& trial : trials) {
+                    const auto check = [&](const ValidatedIntegrationStep& step) {
+                        Ariadne::Benchmarking::require_implementation_path(step, trial.name == "common");
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().result_size(), mapping.result_size());
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.has_symbolic_continuation(), symbolic);
+                        ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), false);
+                        ARIADNE_TESTING_REQUIRE(!step.reach_models().empty());
+                        ARIADNE_TESTING_REQUIRE(step.reach_time_index().has_value());
+                        ARIADNE_TESTING_EXPECT_EQUAL(*step.reach_time_index(), chart.dimension());
+                        ARIADNE_TESTING_PROVE(step.time_step().get_d() > 0.0);
+                        ARIADNE_TESTING_PROVE(step.time_step().get_d() <= cap.get_d());
+                        const auto range = cast_exact_box(UpperBoxType(step.evolve_model().range()));
+                        ARIADNE_TESTING_PROVE(!range.is_empty());
+                        ARIADNE_TESTING_PROVE(range.is_bounded());
+                        for (const auto& reach : step.reach_models()) {
+                            const auto domain = reach.domain();
+                            ARIADNE_TESTING_EXPECT_EQUAL(domain, product(chart, domain[chart.dimension()]));
+                            const auto reach_range = cast_exact_box(UpperBoxType(reach.range()));
+                            ARIADNE_TESTING_PROVE(!reach_range.is_empty());
+                            ARIADNE_TESTING_PROVE(reach_range.is_bounded());
+                        }
+                        if (conserve_mass) {
+                            const auto values = step.evolve_model()(Vector<X>(mapping.argument_size(), X(0u, dp)));
+                            const auto mass = values[0u] + values[1u] + values[2u];
+                            ARIADNE_TESTING_PROVE(refines(X(1u, dp), mass));
+                        }
+                    };
+                    const auto first = trial.solver->step(ValidatedIntegrationRequest(field, mapping, suggest(cap)));
+                    check(first);
+                    const auto second = trial.solver->step(ValidatedIntegrationRequest(field, first, suggest(cap)));
+                    check(second);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
+                    ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
+                }
+            }
+        };
+        check_problem(ApplicationBenchmark::coupled_van_der_pol(),
+                      ValidatedVectorMultivariateFunctionPatch(ApplicationBenchmark::cvdp_initial_state()),
+                      1e-7, StepSizeType(0.0078125_x), false);
+        for (unsigned instance : {1u, 2u, 3u}) {
+            check_problem(ApplicationBenchmark::robertson(instance),
+                          ValidatedVectorMultivariateFunctionPatch(ApplicationBenchmark::robe25_initial_state()),
+                          1e-10, StepSizeType(0.0000152587890625_x), true);
         }
     }
 
@@ -1669,6 +1727,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);

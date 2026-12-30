@@ -35,6 +35,7 @@
 #include <utility>
 
 #include "../src/directional_flow.hpp"
+#include "application_fixtures.hpp"
 #include "carried_affine_comparison.hpp"
 #include "implementation_path.hpp"
 #include "integration/adaptive_step_proposal.hpp"
@@ -101,21 +102,7 @@ struct Options {
     unsigned growth_interval = 4u;
 };
 
-//! \brief Original ROBE25 field in physical coordinates, without conservation projection.
-//! \details ARCH suite/nln/ROBE25.hpp at 34297f3ef876a5f0434364df90180cbc0b47b475.
-ValidatedVectorMultivariateFunction robertson(unsigned instance) {
-    const auto x = EffectiveScalarMultivariateFunction::coordinate(3u, 0u);
-    const auto y = EffectiveScalarMultivariateFunction::coordinate(3u, 1u);
-    const auto z = EffectiveScalarMultivariateFunction::coordinate(3u, 2u);
-    const int beta = instance == 1u ? 100 : 1000;
-    const int gamma = instance == 1u ? 1000 : (instance == 2u ? 100000 : 10000000);
-    const auto decay = 2 * x / 5;
-    const auto transfer = beta * y * z;
-    const auto reaction = gamma * sqr(y);
-    const EffectiveVectorMultivariateFunction field = {
-        -decay + transfer, decay - transfer - reaction, reaction};
-    return field;
-}
+using ApplicationBenchmark::robertson;
 
 //! \brief Printable names of the internal profiling categories.
 const char* profile_stage_name(ExponentialProfileStage stage) {
@@ -293,17 +280,8 @@ void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
     }
 }
 
-//! \brief Exact initial point represented by a constant map on a dummy argument domain.
-//! \details A nondegenerate argument domain avoids singular normalizations.
-//! Every argument maps to (1,0,0), so this is not an uncertain initial box.
 P initial_state() {
-    const ExactBoxType arguments{
-        {-1, 1},
-        {-1, 1},
-        {-1, 1}
-    };
-    return P::constant(arguments, Vector<X>({X(1u, dp), X(0u, dp), X(0u, dp)}),
-                       GradedSweeper<FloatDP>(dp, 6u));
+    return ApplicationBenchmark::robe25_initial_state();
 }
 
 Vector<X> probe() {
