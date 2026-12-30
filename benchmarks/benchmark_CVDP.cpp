@@ -80,6 +80,7 @@ struct Options {
     std::string integrator = "all";
     std::string policy = "all";
     std::string path = "legacy";
+    std::string scope = "local";
     StepSizeType horizon{7u};
     StepSizeType maximum_step = arch_step_cap();
     unsigned maximum_steps = 1000000u;
@@ -648,6 +649,11 @@ void compare(const IntegratorInterface& solver,
              Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report,
              Bench::Table& composition_report, Bench::Table& shape_report) {
     const auto initial = initial_state();
+    if (options.scope == "carried") {
+        AffineBenchmark::compare_ordinary("CVDP", field, initial, options, runner,
+                                          solver, method, false, timings, quality);
+        return;
+    }
     const auto paths = Bench::make_implementation_path_trials(solver, options.path);
     for (const auto& path : paths) {
         const std::string selected_method = method + "/" + path.name;
@@ -693,12 +699,19 @@ int main(int argc, const char* argv[]) {
                                                                                           }
                                                                                           return [&options, selected] { options.integrator = selected; };
                                                                                       }),
-                                                          make_valued_argument_parser("", "path", "legacy (default), common or paired local numerical step; carried composition stays external",
+                                                          make_valued_argument_parser("", "path", "legacy (default), common or paired implementation",
     [&options](const String& value) -> VoidFunction {
         const std::string selected(value);
         if (selected != "legacy" && selected != "common" && selected != "paired")
             throw std::invalid_argument("Unknown CVDP implementation path");
         return [&options, selected] { options.path = selected; };
+    }),
+make_valued_argument_parser("", "scope", "local (default, external composition) or carried (complete continuation)",
+    [&options](const String& value) -> VoidFunction {
+        const std::string selected(value);
+        if (selected != "local" && selected != "carried")
+            throw std::invalid_argument("Unknown application comparison scope");
+        return [&options, selected] { options.scope = selected; };
     }),
 make_valued_argument_parser("", "policy", "interval, symbolic, all, directional, interval-directional or directional-integral",
                                                                                       [&options](const String& value) -> VoidFunction {
@@ -840,6 +853,11 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
         if (!command_line.acquire(argc, argv)) {
             return 0;
         }
+        if (options.scope == "carried" &&
+            ((options.policy != "all" && options.policy != "interval" && options.policy != "symbolic") ||
+             options.composition_profile_enabled)) {
+            throw std::invalid_argument("Carried scope requires ordinary interval/symbolic policy and no external composition diagnostics");
+        }
         const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
         if (options.path != "legacy" &&
             (options.policy == "directional" || options.policy == "interval-directional" ||
@@ -850,8 +868,8 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
             options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
-            if (options.path != "legacy")
-                throw std::invalid_argument("Common/paired comparison excludes affine continuation configurations");
+            if (options.path != "legacy" || options.scope != "local")
+                throw std::invalid_argument("Explicit carried scope and common/paired selection exclude the separate affine continuation matrices");
             if (options.policy != (matrix ? "all" : "interval") || options.composition_profile_enabled) {
                 throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval; disable separate diagnostics");
             }
@@ -898,8 +916,12 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
         const Bench::Runner runner(command_line, 2u);
         auto style = Bench::TableOptions::ruled();
         style.group_columns = {0u};
-        Bench::Report timings("CVDP adaptive integration: cumulative measured stages", command_line.summary_fields());
-        timings.set_dimension_columns({{"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Stage"}});
+        Bench::Report timings(options.scope == "carried" ? "CVDP complete carried continuation: combined step cost" :
+                              "CVDP adaptive integration: cumulative measured stages", command_line.summary_fields());
+        if (options.scope == "carried")
+            timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
+        else
+            timings.set_dimension_columns({{"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Stage"}});
         timings.set_table_options(style);
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
         timings.set_parameter_header("DP | b=1 | mu=2 | tolerance=1e-7 | horizon=" + scientific(options.horizon.get_d()) +
@@ -909,7 +931,7 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
                                      " | profile=" + std::string(options.profile_enabled ? "on" : "off") +
                                      " | composition profile=" + std::string(options.composition_profile_enabled ? "on" : "off") +
                                      " | path=" + options.path +
-                                     " | path scope=local numerical step (external carried composition)" +
+                                     " | path scope=" + std::string(options.scope == "carried" ? "complete carried transaction" : "local numerical step (external carried composition)") +
                                      " | step strategy=" + options.step_strategy +
                                      " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | picard order=" + std::to_string(options.picard_order) +
@@ -917,7 +939,8 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
                                      " | graded candidates=" + options.graded_candidates +
                                      " | compress output=" + std::string(options.compress_output ? "on" : "off") +
                                      " | defect order=" + (options.defect_order == 0u ? std::string("14 (auto)") : std::to_string(options.defect_order)));
-        Bench::Table quality({{"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Extra retries"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Generators"}, {"x1 lower"}, {"x1 upper"}, {"y1 lower"}, {"y1 upper"}, {"x2 lower"}, {"x2 upper"}, {"y2 lower"}, {"y2 upper"}, {"Max width"}, {"Max local error"}, {"Endpoint remainder"}}, style);
+        auto quality = options.scope == "carried" ? AffineBenchmark::quality_table() :
+            Bench::Table({{"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Extra retries"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Generators"}, {"x1 lower"}, {"x1 upper"}, {"y1 lower"}, {"y1 upper"}, {"x2 lower"}, {"x2 upper"}, {"y2 lower"}, {"y2 upper"}, {"Max width"}, {"Max local error"}, {"Endpoint remainder"}}, style);
         Bench::Table profile_report({{"Method"}, {"Policy"}, {"Round"}, {"Inclusive stage"}, {"Calls"}, {"Seconds"}}, style);
         Bench::Table composition_report({{"Method"}, {"Policy"}, {"Round"}, {"Role"}, {"Calls"}, {"Arguments (s)"}, {"Composition (s)"}, {"Range (s)"}, {"Nonnative patches (round)"}}, style);
         Bench::Table shape_report({{"Method"}, {"Policy"}, {"Round"}, {"Role"}, {"Sweeper"}, {"Components"}, {"Min args"}, {"Max args"}, {"Min degree"}, {"Max degree"}, {"Min terms"}, {"Max terms"}, {"Mean terms"}}, style);
@@ -946,7 +969,7 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
         timings.print();
         LOGGING_PRINTLN("CVDP endpoint quality: width includes initial uncertainty; remainder bounds representation error")
         LOGGING_PRINTLN(quality.str())
-        if (options.profile_enabled && (options.integrator == "all" ||
+        if (options.scope == "local" && options.profile_enabled && (options.integrator == "all" ||
                                         options.integrator == "exponential-graded" || options.integrator == "exponential-interp")) {
             LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(profile_report.str())

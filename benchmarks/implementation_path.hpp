@@ -54,6 +54,25 @@ inline std::vector<ImplementationPathTrial> make_implementation_path_trials(
     return result;
 }
 
+//! \brief Select ordinary carried trials from the exact supplied solver prototype.
+//! \details Configure the requested remainder representation on independent clones,
+//! without altering the method, order, local factory or error tolerance.
+inline std::vector<ImplementationPathTrial> make_ordinary_carried_path_trials(
+    const IntegratorInterface& prototype, const std::string& selection,
+    bool symbolic, unsigned generator_budget) {
+    auto trials = make_implementation_path_trials(prototype, selection);
+    for (auto& trial : trials) {
+        trial.solver->clear_affine_preconditioning();
+        trial.solver->set_dynamic_directional_continuation(false);
+        trial.solver->clear_directional_directions();
+        if (symbolic)
+            trial.solver->set_remainder_policy(SymbolicRemainderPolicy(generator_budget));
+        else
+            trial.solver->set_remainder_policy(IntervalRemainderPolicy{});
+    }
+    return trials;
+}
+
 //! \brief Refuse a mislabeled successful numerical or carried step.
 //! \details Static common-path qualification publishes partition evidence;
 //! legacy dispatch does not. Call outside the application stage timers.

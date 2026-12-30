@@ -521,6 +521,43 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief The ordinary carried benchmark selector preserves the chart and remainder on both paths.
+    void test_ordinary_carried_benchmark_paths() {
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType cap(0.03125_x);
+        const Sweeper<FloatDP> sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, FloatDP(0x1p-15_x, dp));
+        const ValidatedVectorMultivariateFunctionPatch mapping(
+            ValidatedVectorMultivariateTaylorFunctionModelDP::identity(chart, sweeper));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const TaylorSeriesIntegrator prototype(StepMaximumError(1e-7), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+        for (bool symbolic : {false, true}) {
+            auto trials = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "paired", symbolic, 16u);
+            ARIADNE_TESTING_REQUIRE(trials.size() == 2u);
+            ARIADNE_TESTING_EXPECT_EQUAL(trials[0u].name, std::string("legacy"));
+            ARIADNE_TESTING_EXPECT_EQUAL(trials[1u].name, std::string("common"));
+            for (const auto& trial : trials) {
+                const auto check = [&](const ValidatedIntegrationStep& step) {
+                    Ariadne::Benchmarking::require_implementation_path(step, trial.name == "common");
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_symbolic_continuation(), symbolic);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), false);
+                    ARIADNE_TESTING_REQUIRE(!step.reach_models().empty());
+                    const auto value = step.evolve_model()(Vector<X>{X(0u, dp)});
+                    ARIADNE_TESTING_PROVE(refines(X(Dyadic(step.final_time()), dp), value[0u]));
+                };
+                const auto first = trial.solver->step(ValidatedIntegrationRequest(field, mapping, suggest(cap)));
+                check(first);
+                const auto second = trial.solver->step(ValidatedIntegrationRequest(field, first, suggest(cap)));
+                check(second);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
+                ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
+            }
+        }
+    }
+
     //! \brief Exercise correlated reconditioning across all seven production equation methods.
     void test_native_mp_correlated_reconditioning() {
         TaylorPicardIntegrator picard(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
@@ -1631,6 +1668,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);

@@ -562,203 +562,24 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
     return result;
 }
 
+struct Configuration {
+    std::unique_ptr<IntegratorBase> solver;
+    std::string name;
+    bool affine;
+    bool symbolic;
+    bool directional;
+    std::optional<bool> expected_common = std::nullopt;
+};
+
 template<class Options>
-void compare(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
-             const Patch& initial, const Options& options, const Bench::Runner& runner,
-             double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
-             const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
-             const Sweeper<FloatDP>* local_sweeper_override = nullptr,
-             const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
-             const std::optional<TimedChart>& timed_chart = std::nullopt,
-             const std::optional<AffinePreconditioningStrategy>& orientation = std::nullopt,
-             const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt,
-             GradedTaylorSeriesAffineEvaluation affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
-    const StepMaximumError error(tolerance);
-    const ExactDouble physical_error(tolerance);
-    GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
-        series_physical(error), series_original(error), series_original_physical(error),
-        series_physical_endpoint(error), gronwall_series(error), gronwall_series_physical(error);
-    for (auto* solver: {&gronwall, &gronwall_patch, &series, &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series, &gronwall_series_physical}) {
-        solver->set_minimum_spacial_order(5u);
-        solver->set_maximum_spacial_order(5u);
-        solver->set_minimum_temporal_order(5u);
-        solver->set_maximum_temporal_order(5u);
-        solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
-    }
-    gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
-    gronwall_patch.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
-    gronwall_patch.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
-    series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
-    series_original.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
-    series_original_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
-    series_original_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
-    series_physical_endpoint.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
-    series_physical_endpoint.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
-    series_physical_endpoint.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
-    gronwall_series.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
-    gronwall_series.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
-    gronwall_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
-    gronwall_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
-    gronwall_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
-    gronwall_series_physical.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
-    gronwall_series_physical.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
-    gronwall_series_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
-    gronwall_series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
-    gronwall_series_physical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
-    auto gronwall_series_degree15 = gronwall_series_physical;
-    gronwall_series_degree15.set_gronwall_residual_evaluation_degree(15u);
-    const GradedTaylorSeriesIntegrator* solvers[] = {&gronwall, &gronwall_patch, &series,
-                                                     &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
-                                                     &gronwall_series_physical, &gronwall_series_degree15};
-    const char* names[] = {"configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
-                           "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
-                           "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
-    const char* selectors[] = {"affine-gronwall", "affine-gronwall-patch", "affine-series",
-                               "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical", "affine-gronwall-series-degree15"};
-    struct Configuration {
-        std::unique_ptr<IntegratorBase> solver;
-        std::string name;
-        bool affine;
-        bool symbolic;
-        bool directional;
-        std::optional<bool> expected_common = std::nullopt;
-    };
-    std::vector<Configuration> configurations;
-    const bool matrix = options.integrator == "continuation-comparison";
-    const bool reference_matrix = options.integrator == "continuation-reference-comparison";
-    const bool ordinary = options.integrator == "ordinary-comparison" ||
-                          options.integrator == "taylor-picard" ||
-                          options.integrator == "graded-taylor-picard" ||
-                          options.integrator == "graded-taylor-series" ||
-                          options.integrator == "exponential-series";
-    const bool controlled_qr = options.integrator == "graded-taylor-series-qr";
-    if (ordinary || controlled_qr) {
-        const auto add = [&](const char* selector, const IntegratorBase& solver) {
-            if (options.integrator != "ordinary-comparison" && options.integrator != selector) {
-                return;
-            }
-            auto paths = Bench::make_implementation_path_trials(solver, options.path);
-            for (auto& path : paths) {
-                auto local = std::move(path.solver);
-                if (orientation || controlled_qr) {
-                    local->set_affine_preconditioning(orientation.value_or(AffinePreconditioningStrategy::QR), physical_error);
-                } else {
-                    local->clear_affine_preconditioning();
-                }
-                const bool symbolic_enabled = options.policy == "symbolic";
-                if (symbolic_enabled) {
-                    local->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
-                } else {
-                    local->set_remainder_policy(IntervalRemainderPolicy{});
-                }
-                local->set_dynamic_directional_continuation(false);
-                local->clear_directional_directions();
-                const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
-                const std::string geometry = orientation   ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
-                                           : controlled_qr ? "qr"
-                                                           : "none";
-                const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
-                const std::string evaluation_name = std::string(selector) == "graded-taylor-series" &&
-                                                             affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
-                                                       ? "original-procedure/"
-                                                       : "";
-                const std::string path_name = path.name + "/";
-                configurations.push_back(Configuration{std::move(local),
-                    method_name + evaluation_name + path_name + remainder_name + "/ordinary",
-                    orientation.has_value() || controlled_qr, symbolic_enabled, false, path.name == "common"});
-            }
-        };
-        const auto carried_properties = native(initial).properties();
-        const auto* local_properties = local_sweeper_override != nullptr
-                                         ? local_sweeper_override
-                                         : (unified_sweeper ? &carried_properties : nullptr);
-        const TaylorPicardIntegrator picard = local_properties != nullptr
-                                                ? TaylorPicardIntegrator(error, *local_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
-                                                                         MinimumTemporalOrder(0), MaximumTemporalOrder(12))
-                                                : TaylorPicardIntegrator(error);
-        const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
-        const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
-                                                      4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
-                                                      ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
-        // Match the native LALO series screening, without the affine frame.
-        auto graded_series = series;
-        if (local_properties != nullptr) {
-            graded_series.set_sweeper(*local_properties);
-        }
-        graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
-        if (controlled_qr || orientation) {
-            graded_series.set_affine_evaluation(affine_evaluation);
-            graded_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
-            graded_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
-        }
-        if (controlled_qr) {
-            add("graded-taylor-series-qr", graded_series);
-        } else {
-            add("taylor-picard", picard);
-            add("graded-taylor-picard", graded_picard);
-            add("graded-taylor-series", graded_series);
-            add("exponential-series", exponential);
-        }
-    } else if (matrix || reference_matrix) {
-        // Use the same numerical correction and native recurrence throughout
-        // the factorial comparison. Original-Procedure and physical-patch
-        // options only have meaning in an affine frame.
-        auto base = check_mass ? gronwall_series_degree15 : safety != nullptr ? series_physical_endpoint
-                                                                              : gronwall;
-        const std::string method_name = check_mass ? "hybrid15" : safety != nullptr ? "series"
-                                                                                    : "gronwall";
-        if (!reference_matrix) {
-            base.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
-            base.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
-            base.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
-            base.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
-        }
-        const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
-                                                      4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
-                                                      ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
-        for (const bool exponential_family: {false, true}) {
-            if (reference_matrix && exponential_family) {
-                continue;
-            }
-            for (const bool affine: {false, true}) {
-                if (reference_matrix && !affine) {
-                    continue;
-                }
-                for (const bool symbolic: {false, true}) {
-                    for (const bool directional: {false, true}) {
-                        std::unique_ptr<IntegratorBase> solver(exponential_family
-                                                                   ? static_cast<IntegratorBase*>(exponential.clone())
-                                                                   : static_cast<IntegratorBase*>(base.clone()));
-                        if (affine) {
-                            solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
-                        } else {
-                            solver->clear_affine_preconditioning();
-                        }
-                        if (symbolic) {
-                            solver->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
-                        }
-                        solver->set_dynamic_directional_continuation(directional);
-                        const std::string name = (exponential_family ? "exponential-graded" : "graded-" + method_name) +
-                                                 (reference_matrix ? "/reference" : "/native") +
-                                                 (affine ? "/qr" : "/none") +
-                                                 (symbolic ? "/symbolic-" + std::to_string(options.generator_budget) : "/interval") +
-                                                 (directional ? "/directional" : "/ordinary");
-                        configurations.push_back(Configuration{std::move(solver), name, affine, symbolic, directional});
-                    }
-                }
-            }
-        }
-    } else
-        for (unsigned method = 0u; method != 10u; ++method) {
-            const std::string selector(selectors[method]);
-            const bool reference_method = selector == "affine-gronwall" ||
-                                          selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
-            if (options.integrator != "affine-comparison" && options.integrator != selector &&
-                !(options.integrator == "affine-reference-comparison" && reference_method)) {
-                continue;
-            }
-            configurations.push_back(Configuration{std::unique_ptr<IntegratorBase>(solvers[method]->clone()), names[method], true, false, false});
-        }
+void measure_configurations(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
+                            const Patch& initial, const Options& options, const Bench::Runner& runner,
+                            bool check_mass, Bench::Report& timings, Bench::Table& quality,
+                            const std::vector<Configuration>& configurations,
+                            const CoordinateUpperLimit* safety = nullptr,
+                            const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
+                            const std::optional<TimedChart>& timed_chart = std::nullopt,
+                            const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt) {
     for (const auto& configuration: configurations) {
         const std::string label = problem + "/" + configuration.name + (accuracy ? "/coordinated" : "");
         if (options.profile_enabled && options.progress >= 2u) {
@@ -983,6 +804,218 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
                          direction_text, direct_width, direction_width, projected_mass_width,
                          certified_mass_width, certified_mass_verified, reach_upper, safety_verified});
     }
+}
+
+//! \brief Compare the complete ordinary carried transaction using the existing application solver.
+template<class Options>
+void compare_ordinary(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
+                      const Patch& initial, const Options& options, const Bench::Runner& runner,
+                      const IntegratorInterface& prototype, const std::string& method,
+                      bool check_mass, Bench::Report& timings, Bench::Table& quality) {
+    std::vector<Configuration> configurations;
+    for (bool symbolic : {false, true}) {
+        if (options.policy != "all" && options.policy != (symbolic ? "symbolic" : "interval")) continue;
+        auto paths = Bench::make_ordinary_carried_path_trials(prototype, options.path, symbolic, options.generator_budget);
+        const std::string policy = symbolic ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
+        for (auto& path : paths) {
+            configurations.push_back(Configuration{std::move(path.solver), method + "/" + path.name + "/" + policy,
+                                                   false, symbolic, false, path.name == "common"});
+        }
+    }
+    measure_configurations(problem, field, initial, options, runner, check_mass, timings, quality, configurations);
+}
+
+template<class Options>
+void compare(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
+             const Patch& initial, const Options& options, const Bench::Runner& runner,
+             double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality,
+             const CoordinateUpperLimit* safety = nullptr, bool unified_sweeper = false,
+             const Sweeper<FloatDP>* local_sweeper_override = nullptr,
+             const std::optional<IntegrationDetail::CoordinatedAccuracyConfiguration>& accuracy = std::nullopt,
+             const std::optional<TimedChart>& timed_chart = std::nullopt,
+             const std::optional<AffinePreconditioningStrategy>& orientation = std::nullopt,
+             const std::optional<AdaptiveReconditioningPolicy>& reconditioning = std::nullopt,
+             GradedTaylorSeriesAffineEvaluation affine_evaluation = GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION) {
+    const StepMaximumError error(tolerance);
+    const ExactDouble physical_error(tolerance);
+    GradedTaylorSeriesIntegrator gronwall(error), gronwall_patch(error), series(error),
+        series_physical(error), series_original(error), series_original_physical(error),
+        series_physical_endpoint(error), gronwall_series(error), gronwall_series_physical(error);
+    for (auto* solver: {&gronwall, &gronwall_patch, &series, &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series, &gronwall_series_physical}) {
+        solver->set_minimum_spacial_order(5u);
+        solver->set_maximum_spacial_order(5u);
+        solver->set_minimum_temporal_order(5u);
+        solver->set_maximum_temporal_order(5u);
+        solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
+    }
+    gronwall.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+    gronwall_patch.set_correction(GradedTaylorSeriesCorrection::GRONWALL);
+    gronwall_patch.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+    series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    series_original.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    series_original_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    series_original_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    series_physical_endpoint.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    series_physical_endpoint.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    series_physical_endpoint.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+    gronwall_series.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+    gronwall_series.set_candidate_construction(GradedTaylorSeriesCandidate::TAYLOR_PATCH);
+    gronwall_series.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    gronwall_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    gronwall_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+    gronwall_series_physical.set_correction(GradedTaylorSeriesCorrection::GRONWALL_WITH_SERIES_FALLBACK);
+    gronwall_series_physical.set_candidate_construction(GradedTaylorSeriesCandidate::PHYSICAL_AFFINE_PATCH);
+    gronwall_series_physical.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE);
+    gronwall_series_physical.set_affine_bounding_coordinates(AffineBoundingCoordinates::PHYSICAL);
+    gronwall_series_physical.set_affine_endpoint_evaluation(AffineEndpointEvaluation::PHYSICAL_FLOW_SECTION);
+    auto gronwall_series_degree15 = gronwall_series_physical;
+    gronwall_series_degree15.set_gronwall_residual_evaluation_degree(15u);
+    const GradedTaylorSeriesIntegrator* solvers[] = {&gronwall, &gronwall_patch, &series,
+                                                     &series_physical, &series_original, &series_original_physical, &series_physical_endpoint, &gronwall_series,
+                                                     &gronwall_series_physical, &gronwall_series_degree15};
+    const char* names[] = {"configured-qr-gronwall", "configured-qr-gronwall-patch", "configured-qr-series",
+                           "configured-qr-series-physical", "configured-qr-series-original", "configured-qr-series-original-physical",
+                           "configured-qr-series-physical-endpoint", "configured-qr-gronwall-series", "configured-qr-gronwall-series-physical", "configured-qr-gronwall-series-degree15"};
+    const char* selectors[] = {"affine-gronwall", "affine-gronwall-patch", "affine-series",
+                               "affine-series-physical", "affine-series-original", "affine-series-original-physical", "affine-series-physical-endpoint", "affine-gronwall-series", "affine-gronwall-series-physical", "affine-gronwall-series-degree15"};
+    std::vector<Configuration> configurations;
+    const bool matrix = options.integrator == "continuation-comparison";
+    const bool reference_matrix = options.integrator == "continuation-reference-comparison";
+    const bool ordinary = options.integrator == "ordinary-comparison" ||
+                          options.integrator == "taylor-picard" ||
+                          options.integrator == "graded-taylor-picard" ||
+                          options.integrator == "graded-taylor-series" ||
+                          options.integrator == "exponential-series";
+    const bool controlled_qr = options.integrator == "graded-taylor-series-qr";
+    if (ordinary || controlled_qr) {
+        const auto add = [&](const char* selector, const IntegratorBase& solver) {
+            if (options.integrator != "ordinary-comparison" && options.integrator != selector) {
+                return;
+            }
+            auto paths = Bench::make_implementation_path_trials(solver, options.path);
+            for (auto& path : paths) {
+                auto local = std::move(path.solver);
+                if (orientation || controlled_qr) {
+                    local->set_affine_preconditioning(orientation.value_or(AffinePreconditioningStrategy::QR), physical_error);
+                } else {
+                    local->clear_affine_preconditioning();
+                }
+                const bool symbolic_enabled = options.policy == "symbolic";
+                if (symbolic_enabled) {
+                    local->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
+                } else {
+                    local->set_remainder_policy(IntervalRemainderPolicy{});
+                }
+                local->set_dynamic_directional_continuation(false);
+                local->clear_directional_directions();
+                const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
+                const std::string geometry = orientation   ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
+                                           : controlled_qr ? "qr"
+                                                           : "none";
+                const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
+                const std::string evaluation_name = std::string(selector) == "graded-taylor-series" &&
+                                                             affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+                                                       ? "original-procedure/"
+                                                       : "";
+                const std::string path_name = path.name + "/";
+                configurations.push_back(Configuration{std::move(local),
+                    method_name + evaluation_name + path_name + remainder_name + "/ordinary",
+                    orientation.has_value() || controlled_qr, symbolic_enabled, false, path.name == "common"});
+            }
+        };
+        const auto carried_properties = native(initial).properties();
+        const auto* local_properties = local_sweeper_override != nullptr
+                                         ? local_sweeper_override
+                                         : (unified_sweeper ? &carried_properties : nullptr);
+        const TaylorPicardIntegrator picard = local_properties != nullptr
+                                                ? TaylorPicardIntegrator(error, *local_properties, DEFAULT_LIPSCHITZ_TOLERANCE,
+                                                                         MinimumTemporalOrder(0), MaximumTemporalOrder(12))
+                                                : TaylorPicardIntegrator(error);
+        const GradedTaylorPicardIntegrator graded_picard(error, order = 8);
+        const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
+                                                      4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+                                                      ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+        // Match the native LALO series screening, without the affine frame.
+        auto graded_series = series;
+        if (local_properties != nullptr) {
+            graded_series.set_sweeper(*local_properties);
+        }
+        graded_series.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+        if (controlled_qr || orientation) {
+            graded_series.set_affine_evaluation(affine_evaluation);
+            graded_series.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+            graded_series.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+        }
+        if (controlled_qr) {
+            add("graded-taylor-series-qr", graded_series);
+        } else {
+            add("taylor-picard", picard);
+            add("graded-taylor-picard", graded_picard);
+            add("graded-taylor-series", graded_series);
+            add("exponential-series", exponential);
+        }
+    } else if (matrix || reference_matrix) {
+        // Use the same numerical correction and native recurrence throughout
+        // the factorial comparison. Original-Procedure and physical-patch
+        // options only have meaning in an affine frame.
+        auto base = check_mass ? gronwall_series_degree15 : safety != nullptr ? series_physical_endpoint
+                                                                              : gronwall;
+        const std::string method_name = check_mass ? "hybrid15" : safety != nullptr ? "series"
+                                                                                    : "gronwall";
+        if (!reference_matrix) {
+            base.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+            base.set_affine_evaluation(GradedTaylorSeriesAffineEvaluation::TRANSFORMED_FUNCTION);
+            base.set_affine_bounding_coordinates(AffineBoundingCoordinates::NATIVE);
+            base.set_affine_endpoint_evaluation(AffineEndpointEvaluation::NATIVE_ENDPOINT);
+        }
+        const ExponentialSeriesIntegrator exponential(error, SpacialOrder(6u), TemporalOrder(8u),
+                                                      4096u, DEFAULT_MINIMUM_STEP_SIZE, TemporalOrder(3u), 0u,
+                                                      ExponentialResidualConstruction::GRADED, ExponentialGradedCandidatePolicy::BASELINE_AND_GRADED);
+        for (const bool exponential_family: {false, true}) {
+            if (reference_matrix && exponential_family) {
+                continue;
+            }
+            for (const bool affine: {false, true}) {
+                if (reference_matrix && !affine) {
+                    continue;
+                }
+                for (const bool symbolic: {false, true}) {
+                    for (const bool directional: {false, true}) {
+                        std::unique_ptr<IntegratorBase> solver(exponential_family
+                                                                   ? static_cast<IntegratorBase*>(exponential.clone())
+                                                                   : static_cast<IntegratorBase*>(base.clone()));
+                        if (affine) {
+                            solver->set_affine_preconditioning(AffinePreconditioningStrategy::QR, physical_error);
+                        } else {
+                            solver->clear_affine_preconditioning();
+                        }
+                        if (symbolic) {
+                            solver->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
+                        }
+                        solver->set_dynamic_directional_continuation(directional);
+                        const std::string name = (exponential_family ? "exponential-graded" : "graded-" + method_name) +
+                                                 (reference_matrix ? "/reference" : "/native") +
+                                                 (affine ? "/qr" : "/none") +
+                                                 (symbolic ? "/symbolic-" + std::to_string(options.generator_budget) : "/interval") +
+                                                 (directional ? "/directional" : "/ordinary");
+                        configurations.push_back(Configuration{std::move(solver), name, affine, symbolic, directional});
+                    }
+                }
+            }
+        }
+    } else
+        for (unsigned method = 0u; method != 10u; ++method) {
+            const std::string selector(selectors[method]);
+            const bool reference_method = selector == "affine-gronwall" ||
+                                          selector == "affine-series-physical-endpoint" || selector == "affine-gronwall-series-degree15";
+            if (options.integrator != "affine-comparison" && options.integrator != selector &&
+                !(options.integrator == "affine-reference-comparison" && reference_method)) {
+                continue;
+            }
+            configurations.push_back(Configuration{std::unique_ptr<IntegratorBase>(solvers[method]->clone()), names[method], true, false, false});
+        }
+    measure_configurations(problem, field, initial, options, runner, check_mass, timings, quality,
+                           configurations, safety, accuracy, timed_chart, reconditioning);
 }
 
 inline Bench::Table quality_table() {

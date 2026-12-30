@@ -80,6 +80,7 @@ struct Options {
     std::string integrator = "all";
     std::string policy = "all";
     std::string path = "legacy";
+    std::string scope = "local";
     StepSizeType horizon{40u};
     StepSizeType maximum_step = arch_step_cap();
     unsigned maximum_steps = 1000000u;
@@ -795,6 +796,11 @@ void compare(const IntegratorInterface& solver,
              const std::string& method, const Options& options, const Bench::Runner& runner,
              Bench::Report& timings, Bench::Table& quality, Bench::Table& profile_report) {
     const auto initial = initial_state();
+    if (options.scope == "carried") {
+        AffineBenchmark::compare_ordinary("ROBE25-" + std::to_string(instance), field, initial, options, runner,
+                                          solver, method, true, timings, quality);
+        return;
+    }
     const auto paths = Bench::make_implementation_path_trials(solver, options.path);
     for (const auto& path : paths) {
         const std::string selected_method = method + "/" + path.name;
@@ -844,12 +850,19 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.integrator = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "path", "legacy (default), common or paired local numerical step; carried composition stays external",
+                                                            make_valued_argument_parser("", "path", "legacy (default), common or paired implementation",
     [&options](const String& value) -> VoidFunction {
         const std::string selected(value);
         if (selected != "legacy" && selected != "common" && selected != "paired")
             throw std::invalid_argument("Unknown ROBE25 implementation path");
         return [&options, selected] { options.path = selected; };
+    }),
+make_valued_argument_parser("", "scope", "local (default, external composition) or carried (complete continuation)",
+    [&options](const String& value) -> VoidFunction {
+        const std::string selected(value);
+        if (selected != "local" && selected != "carried")
+            throw std::invalid_argument("Unknown application comparison scope");
+        return [&options, selected] { options.scope = selected; };
     }),
 make_valued_argument_parser("", "policy", "interval, symbolic, all, directional or interval-directional",
                                                                                         [&options](const String& value) -> VoidFunction {
@@ -1001,14 +1014,19 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
         if (options.path != "legacy" &&
             (options.policy == "directional" || options.policy == "interval-directional"))
             throw std::invalid_argument("Common/paired comparison excludes directional configurations");
+        if (options.scope == "carried" &&
+            ((options.policy != "all" && options.policy != "interval" && options.policy != "symbolic") ||
+             options.mass_diagnostics != 0u || options.directional_diagnostics != 0u)) {
+            throw std::invalid_argument("Carried scope requires ordinary interval/symbolic policy and no external composition diagnostics");
+        }
         const bool matrix = options.integrator == "continuation-comparison" || options.integrator == "continuation-reference-comparison";
         if (matrix || options.integrator == "affine-comparison" ||
             options.integrator == "affine-gronwall" || options.integrator == "affine-gronwall-patch" ||
             options.integrator == "affine-series" || options.integrator == "affine-series-physical" ||
             options.integrator == "affine-series-original" || options.integrator == "affine-series-original-physical" ||
             options.integrator == "affine-series-physical-endpoint" || options.integrator == "affine-gronwall-series" || options.integrator == "affine-gronwall-series-physical" || options.integrator == "affine-gronwall-series-degree15") {
-            if (options.path != "legacy")
-                throw std::invalid_argument("Common/paired comparison excludes affine continuation configurations");
+            if (options.path != "legacy" || options.scope != "local")
+                throw std::invalid_argument("Explicit carried scope and common/paired selection exclude the separate affine continuation matrices");
             if (options.policy != (matrix ? "all" : "interval") || options.mass_diagnostics != 0u || options.directional_diagnostics != 0u) {
                 throw std::invalid_argument("Continuation matrix requires --policy all; affine comparison requires --policy interval; disable separate diagnostics");
             }
@@ -1051,8 +1069,12 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
         const Bench::Runner runner(command_line, 2u);
         auto style = Bench::TableOptions::ruled();
         style.group_columns = {0u, 1u};
-        Bench::Report timings("ROBE25 adaptive integration: cumulative measured stages", command_line.summary_fields());
-        timings.set_dimension_columns({{"Instance"}, {"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Stage"}});
+        Bench::Report timings(options.scope == "carried" ? "ROBE25 complete carried continuation: combined step cost" :
+                              "ROBE25 adaptive integration: cumulative measured stages", command_line.summary_fields());
+        if (options.scope == "carried")
+            timings.set_dimension_columns({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}});
+        else
+            timings.set_dimension_columns({{"Instance"}, {"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Stage"}});
         timings.set_table_options(style);
         timings.set_time_unit(Bench::ReportTimeUnit::Microseconds);
         timings.set_parameter_header("DP | tolerance=1e-10 | horizon=" + scientific(options.horizon.get_d()) +
@@ -1063,7 +1085,7 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
                                      " | mass diagnostics=" + std::to_string(options.mass_diagnostics) +
                                      " | directional diagnostics=" + std::to_string(options.directional_diagnostics) +
                                      " | path=" + options.path +
-                                     " | path scope=local numerical step (external carried composition)" +
+                                     " | path scope=" + std::string(options.scope == "carried" ? "complete carried transaction" : "local numerical step (external carried composition)") +
                                      " | step strategy=" + options.step_strategy +
                                      " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | picard order=" + std::to_string(options.picard_order) +
@@ -1071,7 +1093,8 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
                                      " | graded candidates=" + options.graded_candidates +
                                      " | compress output=" + std::string(options.compress_output ? "on" : "off") +
                                      " | defect order=" + (options.defect_order == 0u ? std::string("14 (auto)") : std::to_string(options.defect_order)));
-        Bench::Table quality({{"Instance"}, {"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Extra retries"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Generators"}, {"x lower"}, {"x upper"}, {"y lower"}, {"y upper"}, {"z lower"}, {"z upper"}, {"Max width"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}}, style);
+        auto quality = options.scope == "carried" ? AffineBenchmark::quality_table() :
+            Bench::Table({{"Instance"}, {"Method"}, {"Policy"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Patches"}, {"Extra retries"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Generators"}, {"x lower"}, {"x upper"}, {"y lower"}, {"y upper"}, {"z lower"}, {"z upper"}, {"Max width"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}}, style);
         Bench::Table profile_report({{"Instance"}, {"Method"}, {"Policy"}, {"Round"}, {"Inclusive stage"}, {"Calls"}, {"Seconds"}}, style);
         for (unsigned instance: {1u, 2u, 3u}) {
             if (options.instance != 0u && options.instance != instance) {
@@ -1101,7 +1124,7 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
         timings.print();
         LOGGING_PRINTLN("ROBE25 endpoint quality: Verified requires reaching requested T and mass width < 1e-5")
         LOGGING_PRINTLN(quality.str())
-        if (options.profile_enabled && (options.integrator == "all" ||
+        if (options.scope == "local" && options.profile_enabled && (options.integrator == "all" ||
                                         options.integrator == "exponential-graded" || options.integrator == "exponential-interp")) {
             LOGGING_PRINTLN("Exponential internal profiling: inclusive nested stages; do not sum rows")
             LOGGING_PRINTLN(profile_report.str())
