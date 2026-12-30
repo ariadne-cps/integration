@@ -9577,7 +9577,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     [&](ValidatedIntegrationStep& tentative, const TypedNativeParameterFreshEvidence<FloatMP>& evidence) {
                         ++completions;
                         ARIADNE_TESTING_PROVE(tentative.has_symbolic_continuation());
-                        ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(evidence.points->endpoint.precision(), precision);
                         ARIADNE_TESTING_PROVE(evidence.symbolic_native_time_index.has_value());
                         ARIADNE_TESTING_PROVE(!evidence.interval_composition);
                         return true;
@@ -10833,7 +10833,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                     assemble_certified_native_step<FloatMP>(accepted,
                         [&](const auto&, const auto&) { return wrong_fresh; }));
                 mutated_evidence = std::make_shared<TypedNativeParameterFreshEvidence<FloatMP>>(*maps.fresh);
-                mutated_evidence->points.endpoint = MPModel::identity(mutated_evidence->points.endpoint.domain(), wrong_sweeper);
+                auto mutated_points = std::make_shared<TypedNativeParameterAdditiveMaps<MPModel>>(*mutated_evidence->points);
+                mutated_points->endpoint = MPModel::identity(mutated_points->endpoint.domain(), wrong_sweeper);
+                mutated_evidence->points = std::move(mutated_points);
                 wrong_fresh.fresh = mutated_evidence;
                 ARIADNE_TESTING_EXPECT_THROWS(std::logic_error,
                     assemble_certified_native_step<FloatMP>(accepted,
@@ -11246,7 +11248,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                 },
                 [&](auto&, const auto& evidence) {
                     ++trials;
-                    ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.model(0u).number_of_terms(), 1u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(evidence.points->endpoint.model(0u).number_of_terms(), 1u);
                 },
                 [&](bool attempted) {
                     ARIADNE_TESTING_PROVE(attempted);
@@ -11319,7 +11321,7 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
             },
             [&](auto&, const auto& evidence) {
                 ++trials;
-                ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.model(0u).number_of_terms(), 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(evidence.points->endpoint.model(0u).number_of_terms(), 1u);
             },
             [&](bool attempted) {
                 ARIADNE_TESTING_PROVE(attempted);
@@ -11469,9 +11471,9 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
                         ++completions;
                         const auto* endpoint = dynamic_cast<const Model*>(tentative.evolve_model().raw_pointer());
                         ARIADNE_TESTING_REQUIRE(endpoint != nullptr);
-                        const auto terms = evidence.points.endpoint.model(0u).number_of_terms();
+                        const auto terms = evidence.points->endpoint.model(0u).number_of_terms();
                         ARIADNE_TESTING_EXPECT_EQUAL(endpoint->model(0u).number_of_terms(), terms);
-                        ARIADNE_TESTING_EXPECT_EQUAL(evidence.points.endpoint.precision(), precision);
+                        ARIADNE_TESTING_EXPECT_EQUAL(evidence.points->endpoint.precision(), precision);
                         ARIADNE_TESTING_REQUIRE(tentative.parameter_partition().has_value());
                         ARIADNE_TESTING_EXPECT_EQUAL(tentative.parameter_partition()->domain(), chart);
                         ARIADNE_TESTING_EXPECT_EQUAL(terms, completions == 1u ? 1u : 2u);
