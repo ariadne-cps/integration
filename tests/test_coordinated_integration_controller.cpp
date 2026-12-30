@@ -9,6 +9,8 @@
  */
 
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "function/taylor_multifunction.hpp"
@@ -563,7 +565,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
     //! \brief Exercise actual CVDP/ROBE25 physical fixtures without running a performance benchmark.
     void test_application_carried_paths() {
-        const auto check_problem = [&](const IntegratorBase& prototype,
+        const auto check_problem = [&](const std::string& problem, const IntegratorBase& prototype,
                                        const ValidatedVectorMultivariateFunction& field,
                                        const ValidatedVectorMultivariateFunctionPatch& mapping,
                                        double tolerance, const StepSizeType& cap, bool conserve_mass) {
@@ -603,9 +605,18 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                             ARIADNE_TESTING_PROVE(refines(X(1u, dp), mass));
                         }
                     };
-                    const auto first = controller.step(*trial.solver, ValidatedIntegrationRequest(field, mapping, suggest(cap)));
+                    const auto advance = [&](const ValidatedIntegrationRequest& request, unsigned step_index) {
+                        try {
+                            return controller.step(*trial.solver, request);
+                        } catch (const std::exception& failure) {
+                            throw std::runtime_error(problem + "/" + trial.name +
+                                (symbolic ? "/symbolic" : "/interval") + "/step-" +
+                                std::to_string(step_index) + ": " + failure.what());
+                        }
+                    };
+                    const auto first = advance(ValidatedIntegrationRequest(field, mapping, suggest(cap)), 1u);
                     check(first);
-                    const auto second = controller.step(*trial.solver, ValidatedIntegrationRequest(field, first, suggest(cap)));
+                    const auto second = advance(ValidatedIntegrationRequest(field, first, suggest(cap)), 2u);
                     check(second);
                     ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
                     ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
@@ -613,14 +624,15 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             }
         };
         const GradedTaylorSeriesIntegrator cvdp_solver{StepMaximumError(1e-7)};
-        check_problem(cvdp_solver, ApplicationBenchmark::coupled_van_der_pol(),
+        check_problem("CVDP/graded-series", cvdp_solver, ApplicationBenchmark::coupled_van_der_pol(),
                       ValidatedVectorMultivariateFunctionPatch(ApplicationBenchmark::cvdp_initial_state()),
                       1e-7, StepSizeType(0.0078125_x), false);
         const GradedTaylorSeriesIntegrator robe_solver{StepMaximumError(1e-10)};
         const ValidatedVectorMultivariateFunctionPatch robe_mapping(ApplicationBenchmark::robe25_initial_state());
         const StepSizeType robe_cap(0.0000152587890625_x);
         for (unsigned instance : {1u, 2u, 3u}) {
-            check_problem(robe_solver, ApplicationBenchmark::robertson(instance), robe_mapping,
+            check_problem("ROBE25-" + std::to_string(instance) + "/graded-series",
+                          robe_solver, ApplicationBenchmark::robertson(instance), robe_mapping,
                           1e-10, robe_cap, true);
         }
         // Exercise the same three additional solver prototypes exposed in
@@ -631,7 +643,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_EXPECT_EQUAL(additional[1u].key, std::string("taylor-series"));
         ARIADNE_TESTING_EXPECT_EQUAL(additional[2u].key, std::string("taylor-series-bounder"));
         for (const auto& entry : additional)
-            check_problem(*entry.integrator, ApplicationBenchmark::robertson(1u), robe_mapping,
+            check_problem("ROBE25-1/" + entry.key, *entry.integrator,
+                          ApplicationBenchmark::robertson(1u), robe_mapping,
                           1e-10, robe_cap, true);
     }
 

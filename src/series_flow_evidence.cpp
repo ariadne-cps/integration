@@ -1504,7 +1504,12 @@ ExactBoxType IntegrationDetail::self_bounding_series_proposal_domain(const Integ
     const auto h = StepSizeType(chart.time.upper_bound()) - StepSizeType(chart.time.lower_bound());
     const auto start = StepSizeType(chart.time.lower_bound());
     const auto widened = cast_exact_box(chart.initial + (cast_singleton(chart.initial) - chart.initial.midpoint()));
-    return product(widened, ExactIntervalType(start, start + h + hlf(h)), chart.parameters);
+    // The centre jet is evaluated at start, and assembly scales its
+    // coefficients by the domain radii without translating the jet.
+    // A one-sided [start,start+1.5h] chart would use radius 0.75h,
+    // underestimating even a constant-velocity displacement on a point box.
+    const auto radius = h + hlf(h);
+    return product(widened, ExactIntervalType(start - radius, start + radius), chart.parameters);
 }
 
 namespace {

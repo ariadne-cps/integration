@@ -177,6 +177,7 @@ FlowStepModelType
     // Use the centre series only to propose a bounding box. Recompute that
     // proposal at every smaller step: an unvalidated range must not be reused
     // as though it already certified a larger flow.
+    const StepSizeType minimum = min(h, StepSizeType(DEFAULT_MINIMUM_STEP_SIZE.value()));
     StepSizeType hprev = h * 1.5_dy;
     for (;;) {
         domt = ExactIntervalType(0, h);
@@ -189,7 +190,10 @@ FlowStepModelType
         if (refines(phi.range(), bndbx) && definitely(phi.error() < max_err)) {
             return phi;
         }
-        StepSizeType hnew = hlf(hprev);
+        const StepSizeType hnew = hlf(hprev);
+        if (!(hnew > StepSizeType(0u)) || !(hnew < h) || hnew < minimum) {
+            throw FlowTimeStepException("Self-bounding Taylor series could not certify a step above the minimum duration");
+        }
         hprev = h;
         h = hnew;
     }

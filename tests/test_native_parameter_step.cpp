@@ -905,6 +905,38 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Real self-bounding SERIES: existence and strict accuracy are independent.
+    //! \brief The proposal must be centred at the expansion clock even for point states.
+    void test_self_bounding_series_proposal_clock() {
+        using namespace Ariadne::IntegrationDetail;
+        const ExactBoxType point{{1, 1}};
+        const StepSizeType start(0.5_x), duration(0.125_x);
+        const SeriesFlowChart chart{point, ExactIntervalType(start, start + duration), ExactBoxType(0u)};
+        const auto proposal = self_bounding_series_proposal_domain(chart);
+        ARIADNE_TESTING_EXPECT_EQUAL(proposal.dimension(), 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(proposal[0u], point[0u]);
+        ARIADNE_TESTING_EXPECT_EQUAL(proposal[1u], ExactIntervalType(0.3125_x, 0.6875_x));
+
+        const ExactBoxType parameters{{-1, 1}};
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ValidatedVectorMultivariateFunctionPatch mapping(
+            NativeParameterTestDPModel::constant(parameters,
+                Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(1u, dp)}, sweeper));
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            EffectiveScalarMultivariateFunction::constant(1u, 1)});
+        TaylorSeriesBounderIntegrator solver(StepMaximumError(1e-8), sweeper,
+            DEFAULT_LIPSCHITZ_TOLERANCE, Order(2u));
+        for (bool common_path : {false, true}) {
+            if (common_path)
+                NumericalProducerTestAccess::enable(solver, 0u, ParameterPartitionPolicy::STATIC);
+            const auto result = solver.step(ValidatedIntegrationRequest(field, mapping, suggest(duration)));
+            ARIADNE_TESTING_EXPECT_EQUAL(result.time_step(), duration);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), parameters);
+            ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition().has_value(), common_path);
+            const auto value = result.evolve_model()(Vector<NativeParameterTestDPBounds>{NativeParameterTestDPBounds(0u, dp)});
+            ARIADNE_TESTING_PROVE(refines(NativeParameterTestDPBounds(1.125_x, dp), value[0u]));
+        }
+    }
+
     void test_self_bounding_series_producer() {
         using namespace Ariadne::IntegrationDetail;
         const ExactBoxType chart{{0.0_x, 1.0_x}};
@@ -12237,6 +12269,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_additive_producers);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prescribed_series_steep_clock);
+    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_proposal_clock);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_extended_chart);
     ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
