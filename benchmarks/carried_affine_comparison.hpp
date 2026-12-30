@@ -22,6 +22,7 @@
 
 #include "../src/affine_step_profile.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
+#include "implementation_path.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "function/taylor_function.hpp"
 #include "integration/adaptive_step_proposal.hpp"
@@ -632,31 +633,36 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
             if (options.integrator != "ordinary-comparison" && options.integrator != selector) {
                 return;
             }
-            std::unique_ptr<IntegratorBase> local(solver.clone());
-            if (orientation || controlled_qr) {
-                local->set_affine_preconditioning(orientation.value_or(AffinePreconditioningStrategy::QR), physical_error);
-            } else {
-                local->clear_affine_preconditioning();
+            auto paths = Bench::make_implementation_path_trials(solver, options.path);
+            for (auto& path : paths) {
+                auto local = std::move(path.solver);
+                if (orientation || controlled_qr) {
+                    local->set_affine_preconditioning(orientation.value_or(AffinePreconditioningStrategy::QR), physical_error);
+                } else {
+                    local->clear_affine_preconditioning();
+                }
+                const bool symbolic_enabled = options.policy == "symbolic";
+                if (symbolic_enabled) {
+                    local->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
+                } else {
+                    local->set_remainder_policy(IntervalRemainderPolicy{});
+                }
+                local->set_dynamic_directional_continuation(false);
+                local->clear_directional_directions();
+                const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
+                const std::string geometry = orientation   ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
+                                           : controlled_qr ? "qr"
+                                                           : "none";
+                const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
+                const std::string evaluation_name = std::string(selector) == "graded-taylor-series" &&
+                                                             affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
+                                                       ? "original-procedure/"
+                                                       : "";
+                const std::string path_name = path.name + "/";
+                configurations.push_back(Configuration{std::move(local),
+                    method_name + evaluation_name + path_name + remainder_name + "/ordinary",
+                    orientation.has_value() || controlled_qr, symbolic_enabled, false});
             }
-            const bool symbolic_enabled = options.policy == "symbolic";
-            if (symbolic_enabled) {
-                local->set_remainder_policy(SymbolicRemainderPolicy(options.generator_budget));
-            } else {
-                local->set_remainder_policy(IntervalRemainderPolicy{});
-            }
-            local->set_dynamic_directional_continuation(false);
-            local->clear_directional_directions();
-            const std::string remainder_name = symbolic_enabled ? "symbolic-" + std::to_string(options.generator_budget) : "interval";
-            const std::string geometry = orientation   ? (*orientation == AffinePreconditioningStrategy::QR ? "qr" : "translate")
-                                       : controlled_qr ? "qr"
-                                                       : "none";
-            const std::string method_name = controlled_qr ? "graded-taylor-series/qr/" : std::string(selector) + "/" + geometry + "/";
-            const std::string evaluation_name = std::string(selector) == "graded-taylor-series" &&
-                                                        affine_evaluation == GradedTaylorSeriesAffineEvaluation::ORIGINAL_PROCEDURE
-                                                  ? "original-procedure/"
-                                                  : "";
-            configurations.push_back(Configuration{std::move(local), method_name + evaluation_name + remainder_name + "/ordinary",
-                                                   orientation.has_value() || controlled_qr, symbolic_enabled, false});
         };
         const auto carried_properties = native(initial).properties();
         const auto* local_properties = local_sweeper_override != nullptr
