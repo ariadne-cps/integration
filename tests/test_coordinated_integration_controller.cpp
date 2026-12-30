@@ -19,6 +19,7 @@
 #include "ariadne-integration.hpp"
 #include "../benchmarks/application_accuracy.hpp"
 #include "../benchmarks/application_fixtures.hpp"
+#include "../benchmarks/common.hpp"
 #include "../benchmarks/implementation_path.hpp"
 #include "ariadne-testing.hpp"
 #include "common_equation_producers.hpp"
@@ -562,10 +563,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 
     //! \brief Exercise actual CVDP/ROBE25 physical fixtures without running a performance benchmark.
     void test_application_carried_paths() {
-        const auto check_problem = [&](const ValidatedVectorMultivariateFunction& field,
+        const auto check_problem = [&](const IntegratorBase& prototype,
+                                       const ValidatedVectorMultivariateFunction& field,
                                        const ValidatedVectorMultivariateFunctionPatch& mapping,
                                        double tolerance, const StepSizeType& cap, bool conserve_mass) {
-            const GradedTaylorSeriesIntegrator prototype{StepMaximumError(tolerance)};
             const auto chart = mapping.domain();
             const auto accuracy = ApplicationBenchmark::carried_local_accuracy(tolerance);
             for (bool symbolic : {false, true}) {
@@ -611,14 +612,27 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                 }
             }
         };
-        check_problem(ApplicationBenchmark::coupled_van_der_pol(),
+        const GradedTaylorSeriesIntegrator cvdp_solver{StepMaximumError(1e-7)};
+        check_problem(cvdp_solver, ApplicationBenchmark::coupled_van_der_pol(),
                       ValidatedVectorMultivariateFunctionPatch(ApplicationBenchmark::cvdp_initial_state()),
                       1e-7, StepSizeType(0.0078125_x), false);
+        const GradedTaylorSeriesIntegrator robe_solver{StepMaximumError(1e-10)};
+        const ValidatedVectorMultivariateFunctionPatch robe_mapping(ApplicationBenchmark::robe25_initial_state());
+        const StepSizeType robe_cap(0.0000152587890625_x);
         for (unsigned instance : {1u, 2u, 3u}) {
-            check_problem(ApplicationBenchmark::robertson(instance),
-                          ValidatedVectorMultivariateFunctionPatch(ApplicationBenchmark::robe25_initial_state()),
-                          1e-10, StepSizeType(0.0000152587890625_x), true);
+            check_problem(robe_solver, ApplicationBenchmark::robertson(instance), robe_mapping,
+                          1e-10, robe_cap, true);
         }
+        // Exercise the same three additional solver prototypes exposed in
+        // both carried application executables on a representative ROBE25 instance.
+        const auto additional = IntegratorBenchmark::make_supplemental_application_integrators(1e-10);
+        ARIADNE_TESTING_REQUIRE(additional.size() == 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(additional[0u].key, std::string("taylor-picard"));
+        ARIADNE_TESTING_EXPECT_EQUAL(additional[1u].key, std::string("taylor-series"));
+        ARIADNE_TESTING_EXPECT_EQUAL(additional[2u].key, std::string("taylor-series-bounder"));
+        for (const auto& entry : additional)
+            check_problem(*entry.integrator, ApplicationBenchmark::robertson(1u), robe_mapping,
+                          1e-10, robe_cap, true);
     }
 
     //! \brief Exercise correlated reconditioning across all seven production equation methods.

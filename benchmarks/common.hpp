@@ -581,6 +581,22 @@ inline std::vector<NamedIntegrator> make_all_integrators(double step_error) {
     return integrators;
 }
 
+//! \brief The three ordinary methods not in the historical CVDP/ROBE25 matrix.
+inline bool is_supplemental_application_integrator(const std::string& selection) {
+    return selection == "taylor-picard" || selection == "taylor-series" ||
+           selection == "taylor-series-bounder";
+}
+
+//! \brief Reuse the P3 solver settings instead of maintaining another factory.
+inline std::vector<NamedIntegrator> make_supplemental_application_integrators(double step_error) {
+    std::vector<NamedIntegrator> result;
+    for (auto& entry : make_all_integrators(step_error)) {
+        if (is_supplemental_application_integrator(entry.key))
+            result.push_back(std::move(entry));
+    }
+    return result;
+}
+
 inline std::vector<NamedIntegrator> select_integrators(
     const std::string& selection,
     double step_error) {

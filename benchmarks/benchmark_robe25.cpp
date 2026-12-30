@@ -37,6 +37,7 @@
 #include "../src/directional_flow.hpp"
 #include "application_fixtures.hpp"
 #include "carried_affine_comparison.hpp"
+#include "common.hpp"
 #include "implementation_path.hpp"
 #include "integration/adaptive_step_proposal.hpp"
 #include "integration/exponential_integration_profile.hpp"
@@ -813,7 +814,7 @@ int main(int argc, const char* argv[]) {
                                                                                             }
                                                                                             return [&options, selected] { options.instance = selected; };
                                                                                         }),
-                                                            make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all",
+                                                            make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, graded-series, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all; carried scope also supports taylor-picard, taylor-series, taylor-series-bounder (included in carried all)",
                                                                                         [&options](const String& value) -> VoidFunction {
                                                                                             const std::string selected(value);
                                                                                             if (selected != "continuation-comparison" && selected != "continuation-reference-comparison" &&
@@ -821,7 +822,8 @@ int main(int argc, const char* argv[]) {
                                                                                                 selected != "affine-gronwall" && selected != "affine-gronwall-patch" && selected != "affine-series" && selected != "affine-series-physical" &&
                                                                                                 selected != "affine-series-original" && selected != "affine-series-original-physical" && selected != "affine-series-physical-endpoint" && selected != "affine-gronwall-series" && selected != "affine-gronwall-series-physical" && selected != "affine-gronwall-series-degree15" && selected != "graded-series" &&
                                                                                                 selected != "graded-picard" && selected != "posterior-taylor" &&
-                                                                                                selected != "exponential-graded" && selected != "exponential-interp") {
+                                                                                                selected != "exponential-graded" && selected != "exponential-interp" &&
+                                                                                                !IntegratorBenchmark::is_supplemental_application_integrator(selected)) {
                                                                                                 throw std::invalid_argument("Unknown ROBE25 integrator");
                                                                                             }
                                                                                             return [&options, selected] { options.integrator = selected; };
@@ -990,6 +992,10 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
         if (options.path != "legacy" &&
             (options.policy == "directional" || options.policy == "interval-directional"))
             throw std::invalid_argument("Common/paired comparison excludes directional configurations");
+        if (options.scope != "carried" &&
+            IntegratorBenchmark::is_supplemental_application_integrator(options.integrator)) {
+            throw std::invalid_argument("Selected additional method requires --scope carried");
+        }
         if (options.scope == "carried" &&
             ((options.policy != "all" && options.policy != "interval" && options.policy != "symbolic") ||
              options.mass_diagnostics != 0u || options.directional_diagnostics != 0u)) {
@@ -1067,6 +1073,7 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
                                      " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | picard order=" + std::to_string(options.picard_order) +
                                      " | posterior orders=6/6" +
+                                     (options.scope == "carried" ? " | additional series order=8; TaylorPicard default orders" : "") +
                                      " | graded candidates=" + options.graded_candidates +
                                      " | compress output=" + std::string(options.compress_output ? "on" : "off") +
                                      " | defect order=" + (options.defect_order == 0u ? std::string("14 (auto)") : std::to_string(options.defect_order)));
@@ -1078,6 +1085,15 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional 
                 continue;
             }
             const auto field = robertson(instance);
+            if (options.scope == "carried" &&
+                (options.integrator == "all" || IntegratorBenchmark::is_supplemental_application_integrator(options.integrator))) {
+                for (const auto& entry : IntegratorBenchmark::make_supplemental_application_integrators(tolerance_value)) {
+                    if (options.integrator == "all" || options.integrator == entry.key) {
+                        compare(*entry.integrator, field, instance, entry.key, options, runner, timings, quality,
+                                profile_report);
+                    }
+                }
+            }
             if (options.integrator == "all" || options.integrator == "graded-series") {
                 compare(adapter, field, instance, "graded-series", options, runner, timings, quality, profile_report);
             }
