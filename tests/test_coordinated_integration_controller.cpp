@@ -407,6 +407,10 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         prototype.set_minimum_temporal_order(5u);
         prototype.set_maximum_temporal_order(5u);
         prototype.set_candidate_construction(GradedTaylorSeriesCandidate::DIRECT);
+        // Continuation steps without an explicit initial map use the solver's
+        // factory to prepare a carried projection; keep that factory policy
+        // compatible with the coordinated composition budget as well.
+        prototype.set_sweeper(carried_sweeper);
         prototype.set_remainder_policy(symbolic_policy);
 
         auto paths = Ariadne::Benchmarking::make_implementation_path_trials(prototype, "paired");
