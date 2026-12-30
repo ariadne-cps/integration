@@ -123,6 +123,16 @@ struct CarriedProfileCountComparison {
 //! \brief Compare only the invocation/event counters explicitly instrumented by the profile.
 //! \details These are not counts of every arithmetic operation or a proof of
 //! equivalent numerical work.
+//! \brief Add measured-round invocation/event counts without accumulating inclusive times.
+inline void accumulate_carried_profile_counts(
+    IntegrationDetail::AffineStepProfile& total,
+    const IntegrationDetail::AffineStepProfile& sample) {
+    for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::stage_count; ++i)
+        total.measurements[i].calls += sample.measurements[i].calls;
+    for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::event_count; ++i)
+        total.events[i] += sample.events[i];
+}
+
 inline CarriedProfileCountComparison compare_carried_profile_counts(
     const IntegrationDetail::AffineStepProfile& legacy,
     const IntegrationDetail::AffineStepProfile& common) {

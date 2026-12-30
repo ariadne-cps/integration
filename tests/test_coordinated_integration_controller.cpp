@@ -639,6 +639,29 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_EXPECT_EQUAL(comparison.common_event_calls, 1u);
     }
 
+    //! \brief Aggregate only measured profile counts, excluding warmups and inclusive durations.
+    void test_accumulate_carried_profile_counts() {
+        using Ariadne::Benchmarking::accumulate_carried_profile_counts;
+        IntegrationDetail::AffineStepProfile total, first, second;
+        const auto generation = static_cast<std::size_t>(IntegrationDetail::AffineProfileStage::ProducerGeneration);
+        const auto composition = static_cast<std::size_t>(IntegrationDetail::AffineProfileStage::CompositionKernel);
+        const auto accepted = static_cast<std::size_t>(IntegrationDetail::AffineProfileEvent::CoveringAccepted);
+        first.measurements[generation].calls = 2u;
+        first.measurements[generation].seconds = 0.25;
+        first.events[accepted] = 3u;
+        second.measurements[generation].calls = 4u;
+        second.measurements[composition].calls = 5u;
+        second.measurements[composition].seconds = 0.5;
+        second.events[accepted] = 7u;
+        accumulate_carried_profile_counts(total, first);
+        accumulate_carried_profile_counts(total, second);
+        ARIADNE_TESTING_EXPECT_EQUAL(total.measurements[generation].calls, 6u);
+        ARIADNE_TESTING_EXPECT_EQUAL(total.measurements[composition].calls, 5u);
+        ARIADNE_TESTING_EXPECT_EQUAL(total.events[accepted], 10u);
+        ARIADNE_TESTING_PROVE(total.measurements[generation].seconds == 0.0);
+        ARIADNE_TESTING_PROVE(total.measurements[composition].seconds == 0.0);
+    }
+
     //! \brief The ordinary carried benchmark selector preserves the chart and remainder on both paths.
     void test_ordinary_carried_benchmark_paths() {
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -1899,6 +1922,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_endpoint_quality);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_reach_quality);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_profile_count_signature);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_accumulate_carried_profile_counts);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);

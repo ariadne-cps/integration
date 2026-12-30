@@ -609,7 +609,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         std::optional<FloatDP> maximum_local_error;
         std::vector<Bench::CarriedReachBox> reach_boxes;
         IntegrationDetail::AffineStepProfile profile;
-        unsigned rounds = 0u;
+        unsigned profile_rounds = 0u;
     };
     std::map<std::string, PairWork> legacy_work;
     for (const auto& configuration: configurations) {
@@ -626,6 +626,8 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         Bench::Samples samples;
         unsigned round = 0u;
         IntegrationDetail::AffineStepProfile affine_profile;
+        IntegrationDetail::AffineStepProfile measured_profile;
+        unsigned profile_rounds = 0u;
         IntegrationDetail::SweepingStepProfile sweeping_profile;
         (void)runner.run(label, options.samples, [&] {
                 result = Result(initial);
@@ -726,6 +728,8 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                                     static_cast<IntegrationDetail::AffineProfileEvent>(i))
                                 << " calls=" << affine_profile.events[i] << std::endl;
                         }
+                        Bench::accumulate_carried_profile_counts(measured_profile, affine_profile);
+                        ++profile_rounds;
                     }
                 }
                 ++round; });
@@ -737,7 +741,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
             if (!*configuration.expected_common) {
                 if (!legacy_work.emplace(configuration.pair_key,
                     PairWork{result.status, result.elapsed, result.work, endpoint_box, result.maximum_local_error,
-                             result.reach_boxes, affine_profile, round}).second)
+                             result.reach_boxes, measured_profile, profile_rounds}).second)
                     throw std::logic_error("Duplicate legacy carried comparison key");
             } else {
                 const auto legacy = legacy_work.find(configuration.pair_key);
@@ -793,16 +797,17 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     std::cerr << " status=unmatched-observed-schedule";
                 } else if (options.time_budget_seconds != 0u) {
                     std::cerr << " status=time-budgeted-rounds";
-                } else if (legacy->second.rounds == 0u || legacy->second.rounds != round) {
-                    std::cerr << " status=different-round-count"
-                              << " legacy-rounds=" << legacy->second.rounds
-                              << " common-rounds=" << round;
+                } else if (legacy->second.profile_rounds == 0u ||
+                           legacy->second.profile_rounds != profile_rounds) {
+                    std::cerr << " status=different-profile-round-count"
+                              << " legacy-rounds=" << legacy->second.profile_rounds
+                              << " common-rounds=" << profile_rounds;
                 } else {
                     const auto counts = Bench::compare_carried_profile_counts(legacy->second.profile,
-                                                                              affine_profile);
+                                                                              measured_profile);
                     std::cerr << " status=" << (counts.equal() ? "matched-instrumented-counts"
                                                                : "different-instrumented-counts")
-                              << " rounds=" << round
+                              << " measured-rounds=" << profile_rounds
                               << " stage-differences=" << counts.stage_differences
                               << " event-differences=" << counts.event_differences
                               << " legacy-stage-calls=" << counts.legacy_stage_calls
@@ -813,7 +818,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                               << " arithmetic-operations=untracked" << std::endl;
                     for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::stage_count; ++i) {
                         const auto lhs = legacy->second.profile.measurements[i].calls;
-                        const auto rhs = affine_profile.measurements[i].calls;
+                        const auto rhs = measured_profile.measurements[i].calls;
                         if (lhs != rhs)
                             std::cerr << problem << "/" << configuration.pair_key
                                       << " paired-stage-count stage="
@@ -823,7 +828,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     }
                     for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::event_count; ++i) {
                         const auto lhs = legacy->second.profile.events[i];
-                        const auto rhs = affine_profile.events[i];
+                        const auto rhs = measured_profile.events[i];
                         if (lhs != rhs)
                             std::cerr << problem << "/" << configuration.pair_key
                                       << " paired-event-count event="
