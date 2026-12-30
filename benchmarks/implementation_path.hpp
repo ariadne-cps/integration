@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "../src/affine_step_profile.hpp"
 #include "../src/numerical_producer.hpp"
 
 namespace Ariadne::Benchmarking {
@@ -106,6 +107,41 @@ inline std::optional<SizeType> first_carried_work_difference(
     if (legacy.size() != common.size())
         return legacy.size() < common.size() ? legacy.size() : common.size();
     return std::nullopt;
+}
+
+struct CarriedProfileCountComparison {
+    std::size_t stage_differences = 0u;
+    std::size_t event_differences = 0u;
+    std::size_t legacy_stage_calls = 0u;
+    std::size_t common_stage_calls = 0u;
+    std::size_t legacy_event_calls = 0u;
+    std::size_t common_event_calls = 0u;
+
+    bool equal() const noexcept { return stage_differences == 0u && event_differences == 0u; }
+};
+
+//! \brief Compare only the invocation/event counters explicitly instrumented by the profile.
+//! \details These are not counts of every arithmetic operation or a proof of
+//! equivalent numerical work.
+inline CarriedProfileCountComparison compare_carried_profile_counts(
+    const IntegrationDetail::AffineStepProfile& legacy,
+    const IntegrationDetail::AffineStepProfile& common) {
+    CarriedProfileCountComparison result;
+    for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::stage_count; ++i) {
+        const auto lhs = legacy.measurements[i].calls;
+        const auto rhs = common.measurements[i].calls;
+        result.legacy_stage_calls += lhs;
+        result.common_stage_calls += rhs;
+        if (lhs != rhs) ++result.stage_differences;
+    }
+    for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::event_count; ++i) {
+        const auto lhs = legacy.events[i];
+        const auto rhs = common.events[i];
+        result.legacy_event_calls += lhs;
+        result.common_event_calls += rhs;
+        if (lhs != rhs) ++result.event_differences;
+    }
+    return result;
 }
 
 //! \brief Compare physical boxes, not the underlying function enclosures.

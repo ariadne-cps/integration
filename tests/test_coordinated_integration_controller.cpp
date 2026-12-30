@@ -608,6 +608,37 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_PROVE(!compare_carried_reach_boxes(legacy, common).has_value());
     }
 
+    //! \brief Compare explicit profile invocation counters without claiming full operation equivalence.
+    void test_paired_profile_count_signature() {
+        using Ariadne::Benchmarking::compare_carried_profile_counts;
+        IntegrationDetail::AffineStepProfile legacy, common;
+        auto comparison = compare_carried_profile_counts(legacy, common);
+        ARIADNE_TESTING_PROVE(comparison.equal());
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.legacy_stage_calls, 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.common_event_calls, 0u);
+
+        const auto generation = static_cast<std::size_t>(IntegrationDetail::AffineProfileStage::ProducerGeneration);
+        const auto composition = static_cast<std::size_t>(IntegrationDetail::AffineProfileStage::CompositionKernel);
+        const auto covering = static_cast<std::size_t>(IntegrationDetail::AffineProfileEvent::CoveringAccepted);
+        legacy.measurements[generation].calls = 3u;
+        common.measurements[generation].calls = 3u;
+        legacy.events[covering] = 2u;
+        common.events[covering] = 2u;
+        comparison = compare_carried_profile_counts(legacy, common);
+        ARIADNE_TESTING_PROVE(comparison.equal());
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.legacy_stage_calls, 3u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.legacy_event_calls, 2u);
+
+        common.measurements[composition].calls = 4u;
+        common.events[covering] = 1u;
+        comparison = compare_carried_profile_counts(legacy, common);
+        ARIADNE_TESTING_PROVE(!comparison.equal());
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.stage_differences, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.event_differences, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.common_stage_calls, 7u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison.common_event_calls, 1u);
+    }
+
     //! \brief The ordinary carried benchmark selector preserves the chart and remainder on both paths.
     void test_ordinary_carried_benchmark_paths() {
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -1867,6 +1898,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_work_schedule);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_endpoint_quality);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_reach_quality);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_profile_count_signature);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);

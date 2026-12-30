@@ -608,6 +608,8 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         ExactBoxType endpoint_box;
         std::optional<FloatDP> maximum_local_error;
         std::vector<Bench::CarriedReachBox> reach_boxes;
+        IntegrationDetail::AffineStepProfile profile;
+        unsigned rounds = 0u;
     };
     std::map<std::string, PairWork> legacy_work;
     for (const auto& configuration: configurations) {
@@ -735,7 +737,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
             if (!*configuration.expected_common) {
                 if (!legacy_work.emplace(configuration.pair_key,
                     PairWork{result.status, result.elapsed, result.work, endpoint_box, result.maximum_local_error,
-                             result.reach_boxes}).second)
+                             result.reach_boxes, affine_profile, round}).second)
                     throw std::logic_error("Duplicate legacy carried comparison key");
             } else {
                 const auto legacy = legacy_work.find(configuration.pair_key);
@@ -784,6 +786,52 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     }
                 }
                 std::cerr << " fibrewise-quality=not-established" << std::endl;
+                std::cerr << problem << "/" << configuration.pair_key << " paired-instrumented-work";
+                if (!options.profile_enabled) {
+                    std::cerr << " status=profiling-disabled";
+                } else if (!complete || difference) {
+                    std::cerr << " status=unmatched-observed-schedule";
+                } else if (options.time_budget_seconds != 0u) {
+                    std::cerr << " status=time-budgeted-rounds";
+                } else if (legacy->second.rounds == 0u || legacy->second.rounds != round) {
+                    std::cerr << " status=different-round-count"
+                              << " legacy-rounds=" << legacy->second.rounds
+                              << " common-rounds=" << round;
+                } else {
+                    const auto counts = Bench::compare_carried_profile_counts(legacy->second.profile,
+                                                                              affine_profile);
+                    std::cerr << " status=" << (counts.equal() ? "matched-instrumented-counts"
+                                                               : "different-instrumented-counts")
+                              << " rounds=" << round
+                              << " stage-differences=" << counts.stage_differences
+                              << " event-differences=" << counts.event_differences
+                              << " legacy-stage-calls=" << counts.legacy_stage_calls
+                              << " common-stage-calls=" << counts.common_stage_calls
+                              << " legacy-events=" << counts.legacy_event_calls
+                              << " common-events=" << counts.common_event_calls
+                              << " scope=instrumented-stage-invocations-and-events"
+                              << " arithmetic-operations=untracked" << std::endl;
+                    for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::stage_count; ++i) {
+                        const auto lhs = legacy->second.profile.measurements[i].calls;
+                        const auto rhs = affine_profile.measurements[i].calls;
+                        if (lhs != rhs)
+                            std::cerr << problem << "/" << configuration.pair_key
+                                      << " paired-stage-count stage="
+                                      << IntegrationDetail::affine_profile_stage_name(
+                                             static_cast<IntegrationDetail::AffineProfileStage>(i))
+                                      << " legacy=" << lhs << " common=" << rhs << std::endl;
+                    }
+                    for (std::size_t i = 0u; i != IntegrationDetail::AffineStepProfile::event_count; ++i) {
+                        const auto lhs = legacy->second.profile.events[i];
+                        const auto rhs = affine_profile.events[i];
+                        if (lhs != rhs)
+                            std::cerr << problem << "/" << configuration.pair_key
+                                      << " paired-event-count event="
+                                      << IntegrationDetail::affine_profile_event_name(
+                                             static_cast<IntegrationDetail::AffineProfileEvent>(i))
+                                      << " legacy=" << lhs << " common=" << rhs << std::endl;
+                    }
+                }
                 legacy_work.erase(legacy);
             }
         }
