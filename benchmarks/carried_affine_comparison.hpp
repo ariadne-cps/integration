@@ -22,6 +22,7 @@
 
 #include "../src/affine_step_profile.hpp"
 #include "../src/coordinated_accuracy_controller.hpp"
+#include "application_accuracy.hpp"
 #include "implementation_path.hpp"
 #include "../src/sweeping_step_profile.hpp"
 #include "function/taylor_function.hpp"
@@ -75,6 +76,7 @@ struct Result {
     SizeType steps = 0u;
     SizeType patches = 0u;
     SizeType retries = 0u;
+    std::optional<FloatDP> maximum_local_error;
     double nanoseconds = 0.0;
     std::string status = "ok";
     std::optional<FloatDP> reach_coordinate_upper;
@@ -201,8 +203,9 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
     AdaptiveStepProposal history(options.maximum_step, options.growth_interval);
     std::optional<IntegrationDetail::CoordinatedAccuracyController> controller;
     if (accuracy) {
-        if (!symbolic || directional) {
-            throw std::invalid_argument("Coordinated benchmark requires an ordinary symbolic trajectory");
+        if (directional || (!symbolic &&
+            (!accuracy->local || accuracy->targets.reach || accuracy->targets.endpoint || reconditioning || timed_chart || affine))) {
+            throw std::invalid_argument("Coordinated benchmark requires a symbolic trajectory or ordinary interval local-only control");
         }
         controller.emplace(*accuracy);
     }
@@ -463,6 +466,11 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         if (expected_common.has_value())
             Bench::require_implementation_path(*new_step, *expected_common);
+        if (controller && accuracy->local && !accuracy->targets.reach && !accuracy->targets.endpoint) {
+            const auto radius = ApplicationBenchmark::certified_carried_local_error(*controller, n);
+            if (!result.maximum_local_error || radius > *result.maximum_local_error)
+                result.maximum_local_error = radius;
+        }
         if (new_step->has_affine_continuation() != affine ||
             (new_step->symbolic_continuation() != nullptr) != symbolic ||
             new_step->initial_time() != initial_time + result.elapsed ||
@@ -799,7 +807,9 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         quality.add_row({problem, configuration.name, result.status, number(result.elapsed.get_d()),
                          std::to_string(result.steps), std::to_string(result.retries), std::to_string(result.patches), number(result.minimum_step.get_d()),
                          number(mean), number(result.maximum_step.get_d()), number(width.get_d()),
-                         number(native(result.endpoint).error().raw().get_d()), mass_lower, mass_upper, mass_width,
+                         number(native(result.endpoint).error().raw().get_d()),
+                         result.maximum_local_error ? number(result.maximum_local_error->get_d()) : "-",
+                         mass_lower, mass_upper, mass_width,
                          verified, endpoint_text.str(), generators, std::to_string(result.directional_steps),
                          direction_text, direct_width, direction_width, projected_mass_width,
                          certified_mass_width, certified_mass_verified, reach_upper, safety_verified});
@@ -811,7 +821,7 @@ template<class Options>
 void compare_ordinary(const std::string& problem, const ValidatedVectorMultivariateFunction& field,
                       const Patch& initial, const Options& options, const Bench::Runner& runner,
                       const IntegratorInterface& prototype, const std::string& method,
-                      bool check_mass, Bench::Report& timings, Bench::Table& quality) {
+                      double tolerance, bool check_mass, Bench::Report& timings, Bench::Table& quality) {
     std::vector<Configuration> configurations;
     for (bool symbolic : {false, true}) {
         if (options.policy != "all" && options.policy != (symbolic ? "symbolic" : "interval")) continue;
@@ -822,7 +832,12 @@ void compare_ordinary(const std::string& problem, const ValidatedVectorMultivari
                                                    false, symbolic, false, path.name == "common"});
         }
     }
-    measure_configurations(problem, field, initial, options, runner, check_mass, timings, quality, configurations);
+    std::optional<CoordinatedDurationConfiguration> duration;
+    if (options.step_strategy == "history")
+        duration.emplace(CoordinatedDurationConfiguration{options.maximum_step, options.growth_interval});
+    const auto accuracy = ApplicationBenchmark::carried_local_accuracy(tolerance, duration);
+    measure_configurations(problem, field, initial, options, runner, check_mass, timings, quality,
+                           configurations, nullptr, accuracy);
 }
 
 template<class Options>
@@ -1019,7 +1034,7 @@ void compare(const std::string& problem, const ValidatedVectorMultivariateFuncti
 }
 
 inline Bench::Table quality_table() {
-    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Retries"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}, {"Generators"}, {"Directional steps"}, {"Direction"}, {"Direct direction width"}, {"Certified direction width"}, {"Projected mass width"}, {"Certified mass width"}, {"Certified mass verified"}, {"Reach safety upper"}, {"Safety verified"}}, Bench::TableOptions::ruled());
+    return Bench::Table({{"Problem"}, {"Method"}, {"Status"}, {"Reached T"}, {"Steps"}, {"Retries"}, {"Patches"}, {"Min h"}, {"Mean h"}, {"Max h"}, {"Max width"}, {"Endpoint remainder"}, {"Max certified local radius"}, {"Mass lower"}, {"Mass upper"}, {"Mass width"}, {"Verified"}, {"Physical endpoint box"}, {"Generators"}, {"Directional steps"}, {"Direction"}, {"Direct direction width"}, {"Certified direction width"}, {"Projected mass width"}, {"Certified mass width"}, {"Certified mass verified"}, {"Reach safety upper"}, {"Safety verified"}}, Bench::TableOptions::ruled());
 }
 
 } // namespace Ariadne::AffineBenchmark

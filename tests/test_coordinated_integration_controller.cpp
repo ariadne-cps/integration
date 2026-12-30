@@ -17,6 +17,7 @@
 #include "logging/test_runner.hpp"
 
 #include "ariadne-integration.hpp"
+#include "../benchmarks/application_accuracy.hpp"
 #include "../benchmarks/application_fixtures.hpp"
 #include "../benchmarks/implementation_path.hpp"
 #include "ariadne-testing.hpp"
@@ -566,11 +567,15 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                                        double tolerance, const StepSizeType& cap, bool conserve_mass) {
             const GradedTaylorSeriesIntegrator prototype{StepMaximumError(tolerance)};
             const auto chart = mapping.domain();
+            const auto accuracy = ApplicationBenchmark::carried_local_accuracy(tolerance);
             for (bool symbolic : {false, true}) {
                 auto trials = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "paired", symbolic, 32u);
                 ARIADNE_TESTING_REQUIRE(trials.size() == 2u);
                 for (const auto& trial : trials) {
+                    IntegrationDetail::CoordinatedAccuracyController controller(accuracy);
                     const auto check = [&](const ValidatedIntegrationStep& step) {
+                        const auto radius = ApplicationBenchmark::certified_carried_local_error(controller, mapping.result_size());
+                        ARIADNE_TESTING_PROVE(radius <= accuracy.local->maximum_error);
                         Ariadne::Benchmarking::require_implementation_path(step, trial.name == "common");
                         ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
                         ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().result_size(), mapping.result_size());
@@ -597,9 +602,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                             ARIADNE_TESTING_PROVE(refines(X(1u, dp), mass));
                         }
                     };
-                    const auto first = trial.solver->step(ValidatedIntegrationRequest(field, mapping, suggest(cap)));
+                    const auto first = controller.step(*trial.solver, ValidatedIntegrationRequest(field, mapping, suggest(cap)));
                     check(first);
-                    const auto second = trial.solver->step(ValidatedIntegrationRequest(field, first, suggest(cap)));
+                    const auto second = controller.step(*trial.solver, ValidatedIntegrationRequest(field, first, suggest(cap)));
                     check(second);
                     ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
                     ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());

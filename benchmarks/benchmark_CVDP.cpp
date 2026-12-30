@@ -630,7 +630,7 @@ void compare(const IntegratorInterface& solver,
     const auto initial = initial_state();
     if (options.scope == "carried") {
         AffineBenchmark::compare_ordinary("CVDP", field, initial, options, runner,
-                                          solver, method, false, timings, quality);
+                                          solver, method, tolerance_value, false, timings, quality);
         return;
     }
     const auto paths = Bench::make_implementation_path_trials(solver, options.path);
@@ -911,6 +911,7 @@ make_valued_argument_parser("", "policy", "interval, symbolic, all, directional,
                                      " | composition profile=" + std::string(options.composition_profile_enabled ? "on" : "off") +
                                      " | path=" + options.path +
                                      " | path scope=" + std::string(options.scope == "carried" ? "complete carried transaction" : "local numerical step (external carried composition)") +
+                                     " | accuracy contract=" + std::string(options.scope == "carried" ? "native local radii; 16 temporal retries; no local retuning" : "historical full-map local limit; 64 temporal retries") +
                                      " | step strategy=" + options.step_strategy +
                                      " | growth interval=" + std::to_string(options.growth_interval) +
                                      " | picard order=" + std::to_string(options.picard_order) +
