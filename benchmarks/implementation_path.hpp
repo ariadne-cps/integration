@@ -108,14 +108,11 @@ inline std::optional<SizeType> first_carried_work_difference(
     return std::nullopt;
 }
 
-//! \brief Compare physical endpoint boxes, not the underlying function enclosures.
-//! \details Only compare endpoints at the same time. Equal widths alone do not
-//! establish equal boxes, and box containment does not establish fibrewise refinement.
-inline const char* compare_carried_endpoint_boxes(
-    const StepSizeType& legacy_time, const ExactBoxType& legacy,
-    const StepSizeType& common_time, const ExactBoxType& common) {
-    if (legacy_time != common_time)
-        return "different-time";
+//! \brief Compare physical boxes, not the underlying function enclosures.
+//! \details Equal widths alone do not establish equal boxes, and box
+//! containment does not establish fibrewise refinement.
+inline const char* compare_carried_physical_boxes(
+    const ExactBoxType& legacy, const ExactBoxType& common) {
     if (legacy.dimension() != common.dimension())
         return "incompatible-dimension";
     bool common_inside = true;
@@ -132,6 +129,59 @@ inline const char* compare_carried_endpoint_boxes(
     if (common_inside) return "common-inside-legacy";
     if (legacy_inside) return "legacy-inside-common";
     return "incomparable";
+}
+
+//! \brief Compare terminal physical boxes only at the same elapsed time.
+inline const char* compare_carried_endpoint_boxes(
+    const StepSizeType& legacy_time, const ExactBoxType& legacy,
+    const StepSizeType& common_time, const ExactBoxType& common) {
+    if (legacy_time != common_time)
+        return "different-time";
+    return compare_carried_physical_boxes(legacy, common);
+}
+
+//! \brief One observed physical reach range and its exact function chart.
+struct CarriedReachBox {
+    ExactBoxType domain;
+    ExactBoxType bounds;
+};
+
+struct CarriedReachComparison {
+    SizeType equal = 0u;
+    SizeType common_inside = 0u;
+    SizeType legacy_inside = 0u;
+    SizeType incomparable = 0u;
+};
+
+//! \brief Compare corresponding physical reach boxes, not the reach functions.
+//! \details Callers must establish matching accepted step schedules first,
+//! since the reach charts may use step-relative time. Reject different slab
+//! layouts rather than pairing ranges over different time intervals.
+inline std::optional<CarriedReachComparison> compare_carried_reach_boxes(
+    const std::vector<CarriedReachBox>& legacy,
+    const std::vector<CarriedReachBox>& common) {
+    if (legacy.size() != common.size())
+        return std::nullopt;
+    CarriedReachComparison counts;
+    for (SizeType i = 0u; i != legacy.size(); ++i) {
+        if (!(legacy[i].domain == common[i].domain) ||
+            legacy[i].bounds.dimension() != common[i].bounds.dimension())
+            return std::nullopt;
+        const std::string relation = compare_carried_physical_boxes(legacy[i].bounds, common[i].bounds);
+        if (relation == "equal") ++counts.equal;
+        else if (relation == "common-inside-legacy") ++counts.common_inside;
+        else if (relation == "legacy-inside-common") ++counts.legacy_inside;
+        else if (relation == "incomparable") ++counts.incomparable;
+        else return std::nullopt;
+    }
+    return counts;
+}
+
+//! \brief Test determinism of the observed reach boxes and their charts.
+inline bool same_carried_reach_boxes(const std::vector<CarriedReachBox>& lhs,
+                                     const std::vector<CarriedReachBox>& rhs) {
+    const auto comparison = compare_carried_reach_boxes(lhs, rhs);
+    return comparison.has_value() && comparison->equal == lhs.size();
 }
 
 } // namespace Ariadne::Benchmarking

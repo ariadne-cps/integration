@@ -573,6 +573,41 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             std::string("different-time"));
     }
 
+    //! \brief Compare reach slab ranges only on the same exact charts.
+    void test_paired_carried_reach_quality() {
+        using Ariadne::Benchmarking::CarriedReachBox;
+        using Ariadne::Benchmarking::compare_carried_reach_boxes;
+        using Ariadne::Benchmarking::same_carried_reach_boxes;
+        const ExactBoxType first{{-1.0_x, 1.0_x}, {0.0_x, 0.125_x}};
+        const ExactBoxType second{{-1.0_x, 1.0_x}, {0.125_x, 0.25_x}};
+        const ExactBoxType wide{{-1.0_x, 1.0_x}};
+        const ExactBoxType narrow{{-0.5_x, 0.5_x}};
+        const ExactBoxType shifted{{0.0_x, 2.0_x}};
+        const std::vector<CarriedReachBox> legacy{
+            {first, wide}, {second, wide}, {first, narrow}, {second, wide}};
+        auto common = legacy;
+        ARIADNE_TESTING_PROVE(same_carried_reach_boxes(legacy, common));
+        common[1u].bounds = narrow;
+        common[2u].bounds = wide;
+        common[3u].bounds = shifted;
+        const auto comparison = compare_carried_reach_boxes(legacy, common);
+        ARIADNE_TESTING_REQUIRE(comparison.has_value());
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison->equal, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison->common_inside, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison->legacy_inside, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(comparison->incomparable, 1u);
+        ARIADNE_TESTING_PROVE(!same_carried_reach_boxes(legacy, common));
+        common = legacy;
+        common[1u].domain = first;
+        ARIADNE_TESTING_PROVE(!compare_carried_reach_boxes(legacy, common).has_value());
+        common = legacy;
+        common[1u].bounds = second;
+        ARIADNE_TESTING_PROVE(!compare_carried_reach_boxes(legacy, common).has_value());
+        common = legacy;
+        common.pop_back();
+        ARIADNE_TESTING_PROVE(!compare_carried_reach_boxes(legacy, common).has_value());
+    }
+
     //! \brief The ordinary carried benchmark selector preserves the chart and remainder on both paths.
     void test_ordinary_carried_benchmark_paths() {
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -1831,6 +1866,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_work_schedule);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_endpoint_quality);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_reach_quality);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);

@@ -78,6 +78,7 @@ struct Result {
     SizeType patches = 0u;
     SizeType retries = 0u;
     std::vector<Bench::CarriedStepWork> work;
+    std::vector<Bench::CarriedReachBox> reach_boxes;
     std::optional<FloatDP> maximum_local_error;
     double nanoseconds = 0.0;
     std::string status = "ok";
@@ -496,7 +497,10 @@ Result trajectory(const ValidatedVectorMultivariateFunction& field,
         }
         for (const auto& map: new_step->reach_models()) {
             const auto domain = map.domain();
-            observe_coordinate(result, check_map(map, product(original, domain[original.dimension()]), n), safety);
+            const auto reach_bounds = check_map(map, product(original, domain[original.dimension()]), n);
+            observe_coordinate(result, reach_bounds, safety);
+            if (expected_common.has_value())
+                result.reach_boxes.push_back({domain, reach_bounds});
         }
         check_map(new_step->evolve_model(), original, n);
         result.endpoint = new_step->evolve_model();
@@ -603,6 +607,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         std::vector<Bench::CarriedStepWork> work;
         ExactBoxType endpoint_box;
         std::optional<FloatDP> maximum_local_error;
+        std::vector<Bench::CarriedReachBox> reach_boxes;
     };
     std::map<std::string, PairWork> legacy_work;
     for (const auto& configuration: configurations) {
@@ -645,6 +650,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                         expected->steps != result.steps || expected->patches != result.patches ||
                         expected->retries != result.retries ||
                         expected->maximum_local_error != result.maximum_local_error ||
+                        !Bench::same_carried_reach_boxes(expected->reach_boxes, result.reach_boxes) ||
                         Bench::first_carried_work_difference(expected->work, result.work).has_value() ||
                         expected->directional_steps != result.directional_steps ||
                         expected->reconditionings != result.reconditionings ||
@@ -728,7 +734,8 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                 throw std::logic_error("Paired carried configuration lacks a dispatch identity");
             if (!*configuration.expected_common) {
                 if (!legacy_work.emplace(configuration.pair_key,
-                    PairWork{result.status, result.elapsed, result.work, endpoint_box, result.maximum_local_error}).second)
+                    PairWork{result.status, result.elapsed, result.work, endpoint_box, result.maximum_local_error,
+                             result.reach_boxes}).second)
                     throw std::logic_error("Duplicate legacy carried comparison key");
             } else {
                 const auto legacy = legacy_work.find(configuration.pair_key);
@@ -757,7 +764,26 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                           << " legacy-max-local-radius=" << radius_text(legacy->second.maximum_local_error)
                           << " common-max-local-radius=" << radius_text(result.maximum_local_error)
                           << " local-radius-scope=" << (complete && !difference ? "matched-observed-schedule" : "different-or-incomplete-schedule")
-                          << " fibrewise-and-reach-quality=not-established" << std::endl;
+                          << " fibrewise-quality=not-established" << std::endl;
+                std::cerr << problem << "/" << configuration.pair_key << " paired-reach-boxes";
+                if (!complete) {
+                    std::cerr << " status=incomplete";
+                } else if (difference) {
+                    std::cerr << " status=different-observed-schedule";
+                } else {
+                    const auto reach = Bench::compare_carried_reach_boxes(legacy->second.reach_boxes,
+                                                                         result.reach_boxes);
+                    if (!reach) {
+                        std::cerr << " status=different-slab-layout";
+                    } else {
+                        std::cerr << " status=compared"
+                                  << " equal=" << reach->equal
+                                  << " common-inside-legacy=" << reach->common_inside
+                                  << " legacy-inside-common=" << reach->legacy_inside
+                                  << " incomparable=" << reach->incomparable;
+                    }
+                }
+                std::cerr << " fibrewise-quality=not-established" << std::endl;
                 legacy_work.erase(legacy);
             }
         }
