@@ -391,7 +391,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         // Coordinated reach/endpoint composition budgets require a carried
         // graded-threshold policy, as in LALO20's accepted benchmark modes.
         const Sweeper<FloatDP> carried_sweeper =
-            GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(1e-9, dp));
+            GradedThresholdSweeper<FloatDP>(dp, 6u, FloatDP(ExactDouble(1e-9), dp));
         const auto initial = ValidatedVectorMultivariateTaylorFunctionModelDP::identity(chart, carried_sweeper);
         const SymbolicRemainderPolicy symbolic_policy(32u);
         const auto symbolic = make_taylor_function_with_remainder(initial, symbolic_policy);
@@ -447,8 +447,8 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             const auto second = controller.step(*path.solver,
                 ValidatedIntegrationRequest(field, first, suggest(cap)));
             check(second);
-            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time(), first.final_time());
-            ARIADNE_TESTING_PROVE(second.final_time() > first.final_time());
+            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
+            ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
         }
     }
 
