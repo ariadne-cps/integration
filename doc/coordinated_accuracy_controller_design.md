@@ -2074,3 +2074,17 @@ inclusion_integrator.hpp rather than visible from integrator_base.hpp.
 Use FloatDPError directly, exactly the type of the existing intrinsic
 error vector, without introducing an inclusion-header dependency. No
 numerical, test or dependency changes; functional CI pending.
+
+### Prepared composition without local retuning (DP/MP)
+
+The shared prepared-composition capability is selected by a reach and/or endpoint
+composition target, independently of the optional local accuracy policy. Without
+a local policy, the original producer tolerance and factory are retained; only
+permitted temporal retries can be spent. DP and MP use the same capability
+predicate and completion/restart contract. The existing mapped equation,
+representation, affine and request compatibility checks still apply. The LALO20
+ordinary paired comparison no longer requires a synthetic local limit when the
+requested accuracy policy controls only composition. Functional regression covers
+both LALO20 configurations and a constant-field DP continuation with interval
+and symbolic remainders in ordinary and translated affine frames. This does not
+establish full application parity or a performance result.

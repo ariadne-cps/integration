@@ -570,9 +570,10 @@ struct PreparedCoordinatedBranches {
     //! equation in a qualified representation with its actual carried operands.
     //! Ordinary and affine prediction and local recovery use the existing
     //! accepted history; affine compatibility is determined by the controller.
+    //! Composition-only control retains the original producer settings and
+    //! permits temporal retries, but not local retuning.
     bool supports_prepared_composition() const {
-        return configuration.local.has_value() &&
-               (configuration.targets.reach || configuration.targets.endpoint);
+        return configuration.targets.reach || configuration.targets.endpoint;
     }
 
     //! \brief One controlled prepared branch, independent of remainder representation.
@@ -651,12 +652,6 @@ struct TypedNativeCoordinatedAccuracyCandidate
     using Base::attempt;
 
     void clear_completion_evidence() { attempt.clear_completion_evidence(); }
-
-    // Composition-only MP control retains the original native tolerance;
-    // without a local policy it can spend temporal, not local, retries.
-    bool supports_prepared_composition() const {
-        return configuration.targets.reach || configuration.targets.endpoint;
-    }
 
     std::optional<Proposal> initial_proposal(const Proposal& baseline,
                                              typename Raw::PrecisionType precision) const {

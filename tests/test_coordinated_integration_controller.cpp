@@ -424,38 +424,97 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_EXPECT_EQUAL(paths.size(), 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(paths[0u].name, std::string("legacy"));
         ARIADNE_TESTING_EXPECT_EQUAL(paths[1u].name, std::string("common"));
-        for (const auto& path : paths) {
-            CoordinatedIntegrationController controller(settings);
-            const auto first = controller.step(*path.solver,
-                ValidatedIntegrationRequest(field, symbolic, suggest(cap)));
-            const auto check = [&](const ValidatedIntegrationStep& result) {
-                const auto report = controller.last_attempt_summary();
-                ARIADNE_TESTING_PROVE(report.accepted);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), true);
-                ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition().has_value(), path.name == "common");
-                ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
-                ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets.size(), 7u);
-                ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->certified_physical_errors.size(), 7u);
-                for (SizeType i = 0u; i != 7u; ++i) {
-                    ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets[i], target);
-                    ARIADNE_TESTING_PROVE(report.endpoint->certified_physical_errors[i] <= target);
+        // Composition targets must be independent of native local retuning.
+        for (bool control_local : {true, false}) {
+            auto selected = settings;
+            if (!control_local) selected.local.reset();
+            for (const auto& path : paths) {
+                CoordinatedIntegrationController controller(selected);
+                const auto first = controller.step(*path.solver,
+                    ValidatedIntegrationRequest(field, symbolic, suggest(cap)));
+                const auto check = [&](const ValidatedIntegrationStep& result) {
+                    const auto report = controller.last_attempt_summary();
+                    ARIADNE_TESTING_PROVE(report.accepted);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), true);
+                    ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition().has_value(), path.name == "common");
+                    ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets.size(), 7u);
+                    ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->certified_physical_errors.size(), 7u);
+                    for (SizeType i = 0u; i != 7u; ++i) {
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.endpoint->physical_targets[i], target);
+                        ARIADNE_TESTING_PROVE(report.endpoint->certified_physical_errors[i] <= target);
+                    }
+                    ARIADNE_TESTING_REQUIRE(!report.reaches.empty());
+                    for (const auto& reach : report.reaches) {
+                        ARIADNE_TESTING_PROVE(reach.complete);
+                        ARIADNE_TESTING_EXPECT_EQUAL(reach.physical_targets.size(), 7u);
+                        ARIADNE_TESTING_EXPECT_EQUAL(reach.certified_physical_errors.size(), 7u);
+                        for (SizeType i = 0u; i != 7u; ++i)
+                            ARIADNE_TESTING_PROVE(reach.certified_physical_errors[i] <= target);
+                    }
+                };
+                check(first);
+                const auto second = controller.step(*path.solver,
+                    ValidatedIntegrationRequest(field, first, suggest(cap)));
+                check(second);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
+                ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
+            }
+        }
+    }
+
+    //! \brief Qualify composition-only DP dispatch in both mapped representations and frames.
+    void test_dp_composition_only_paths() {
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType cap(0.03125_x);
+        const FloatDP target(0.015625_x, dp);
+        const Sweeper<FloatDP> sweeper = GradedPolicySweeper<FloatDP>(
+            dp, 4u, GradedSweepMode::Threshold, FloatDP(0x1p-15_x, dp));
+        const ValidatedVectorMultivariateFunctionPatch mapping(
+            ValidatedVectorMultivariateTaylorFunctionModelDP::identity(chart, sweeper));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const CoordinatedAccuracyConfiguration settings{
+            {std::vector<FloatDP>{target}, std::vector<FloatDP>{target}},
+            1u, true, CoordinatedDurationConfiguration{cap, 2u}, std::nullopt};
+        for (bool symbolic : {false, true}) {
+            for (bool affine : {false, true}) {
+                TaylorSeriesIntegrator prototype(StepMaximumError(1e-7), sweeper,
+                    DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
+                if (symbolic) prototype.set_remainder_policy(SymbolicRemainderPolicy(16u));
+                if (affine)
+                    prototype.set_affine_preconditioning(AffinePreconditioningStrategy::TRANSLATE, ExactDouble(0.03125));
+                auto paths = Ariadne::Benchmarking::make_implementation_path_trials(prototype, "paired");
+                for (const auto& path : paths) {
+                    CoordinatedIntegrationController controller(settings);
+                    const auto check = [&](const ValidatedIntegrationStep& result) {
+                        const auto report = controller.last_attempt_summary();
+                        ARIADNE_TESTING_PROVE(report.accepted);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.evolve_model().domain(), chart);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.parameter_partition().has_value(), path.name == "common");
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.has_symbolic_continuation(), symbolic);
+                        ARIADNE_TESTING_EXPECT_EQUAL(result.has_affine_continuation(), affine);
+                        ARIADNE_TESTING_EXPECT_EQUAL(report.reaches.size(), result.reach_models().size());
+                        ARIADNE_TESTING_REQUIRE(report.endpoint && report.endpoint->complete);
+                        ARIADNE_TESTING_REQUIRE(report.endpoint->certified_physical_errors.size() == 1u);
+                        ARIADNE_TESTING_PROVE(report.endpoint->certified_physical_errors[0u] <= target);
+                        for (const auto& reach : report.reaches) {
+                            ARIADNE_TESTING_PROVE(reach.complete);
+                            ARIADNE_TESTING_REQUIRE(reach.certified_physical_errors.size() == 1u);
+                            ARIADNE_TESTING_PROVE(reach.certified_physical_errors[0u] <= target);
+                        }
+                        const auto value = result.evolve_model()(Vector<X>{X(0u, dp)});
+                        ARIADNE_TESTING_PROVE(refines(X(Dyadic(result.final_time()), dp), value[0u]));
+                    };
+                    const auto first = controller.step(*path.solver, ValidatedIntegrationRequest(field, mapping, suggest(cap)));
+                    check(first);
+                    const auto second = controller.step(*path.solver, ValidatedIntegrationRequest(field, first, suggest(cap)));
+                    check(second);
+                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
+                    ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
                 }
-                ARIADNE_TESTING_REQUIRE(!report.reaches.empty());
-                for (const auto& reach : report.reaches) {
-                    ARIADNE_TESTING_PROVE(reach.complete);
-                    ARIADNE_TESTING_EXPECT_EQUAL(reach.physical_targets.size(), 7u);
-                    ARIADNE_TESTING_EXPECT_EQUAL(reach.certified_physical_errors.size(), 7u);
-                    for (SizeType i = 0u; i != 7u; ++i)
-                        ARIADNE_TESTING_PROVE(reach.certified_physical_errors[i] <= target);
-                }
-            };
-            check(first);
-            const auto second = controller.step(*path.solver,
-                ValidatedIntegrationRequest(field, first, suggest(cap)));
-            check(second);
-            ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
-            ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
+            }
         }
     }
 
@@ -1568,6 +1627,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);
