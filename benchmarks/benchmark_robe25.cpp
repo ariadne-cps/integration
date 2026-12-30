@@ -49,8 +49,6 @@
 namespace {
 using namespace Ariadne;
 namespace Bench = Ariadne::Benchmarking;
-using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-using X = FloatDPBounds;
 
 constexpr double tolerance_value = 1e-10;
 
@@ -185,15 +183,15 @@ std::string scientific(double value) {
     return stream.str();
 }
 
-const P& native_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
-    const auto* native = dynamic_cast<const P*>(patch.raw_pointer());
+const ApplicationBenchmark::ApplicationPatch& native_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
+    const auto* native = dynamic_cast<const ApplicationBenchmark::ApplicationPatch*>(patch.raw_pointer());
     if (native == nullptr) {
         throw std::runtime_error("Benchmark requires a native DP Taylor patch");
     }
     return *native;
 }
 
-FloatDP max_width(const Vector<X>& values) {
+FloatDP max_width(const Vector<FloatDPBounds>& values) {
     FloatDP result(0u, dp);
     for (SizeType i = 0u; i != values.size(); ++i) {
         const FloatDP width = sub(up, values[i].upper_raw(), values[i].lower_raw());
@@ -237,17 +235,17 @@ std::string numerical_status(Operation operation) {
 //! \details Before the first successful certificate the map is physical.
 //! Once encoded, never replace the carried map by its physical box.
 struct DirectionalState {
-    P coordinates;
+    ApplicationBenchmark::ApplicationPatch coordinates;
     std::optional<IntegrationDetail::DirectionalFlowChart> chart;
 
-    explicit DirectionalState(P initial) : coordinates(std::move(initial)), chart() {}
+    explicit DirectionalState(ApplicationBenchmark::ApplicationPatch initial) : coordinates(std::move(initial)), chart() {}
     auto domain() const { return coordinates.domain(); }
     SizeType result_size() const { return coordinates.result_size(); }
-    P physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
-    auto operator()(const Vector<X>& arguments) const { return physical()(arguments); }
+    ApplicationBenchmark::ApplicationPatch physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
+    auto operator()(const Vector<FloatDPBounds>& arguments) const { return physical()(arguments); }
 
     //! \brief Observe a physical linear functional before materialization.
-    X observable(const Matrix<X>& row, const Vector<X>& arguments) const {
+    FloatDPBounds observable(const Matrix<FloatDPBounds>& row, const Vector<FloatDPBounds>& arguments) const {
         const auto projected = chart.has_value() ? chart->observable(row, coordinates)
                                                  : IntegrationDetail::coefficient_matrix_product(row, coordinates);
         return projected(arguments)[0u];
@@ -256,7 +254,7 @@ struct DirectionalState {
 
 template<class State>
 ExactBoxType carried_domain(const State& state) {
-    if constexpr (std::is_same_v<State, P>) {
+    if constexpr (std::is_same_v<State, ApplicationBenchmark::ApplicationPatch>) {
         return cast_exact_box(UpperBoxType(state.range()));
     } else if constexpr (std::is_same_v<State, DirectionalState>) {
         return cast_exact_box(UpperBoxType(state.physical().range()));
@@ -268,7 +266,7 @@ ExactBoxType carried_domain(const State& state) {
 //! \brief Propagate full tube and independent endpoint with the chosen policy.
 template<class State>
 void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
-    if constexpr (std::is_same_v<State, P>) {
+    if constexpr (std::is_same_v<State, ApplicationBenchmark::ApplicationPatch>) {
         const auto result = compose_validated_flow_step(local,
                                                         ValidatedVectorMultivariateFunctionPatch(state));
         Bench::keep_alive(result.reach_models());
@@ -280,12 +278,12 @@ void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
     }
 }
 
-P initial_state() {
+ApplicationBenchmark::ApplicationPatch initial_state() {
     return ApplicationBenchmark::robe25_initial_state();
 }
 
-Vector<X> probe() {
-    return Vector<X>(3u, X(0u, dp));
+Vector<FloatDPBounds> probe() {
+    return Vector<FloatDPBounds>(3u, FloatDPBounds(0u, dp));
 }
 
 //! \brief Give singleton physical axes a small enclosing interval for local scaling.
@@ -296,9 +294,9 @@ ExactBoxType local_domain(const State& state) {
     auto domain = carried_domain(state);
     const FloatDP padding(0.0000000000009094947017729282379150390625_x, dp);
     for (SizeType i = 0u; i != domain.dimension(); ++i) {
-        const X bounds = cast_singleton(domain[i]);
+        const FloatDPBounds bounds = cast_singleton(domain[i]);
         if (bounds.lower_raw() == bounds.upper_raw()) {
-            const X expanded = bounds + X(-padding, padding);
+            const FloatDPBounds expanded = bounds + FloatDPBounds(-padding, padding);
             domain[i] = IntervalDomainType(expanded.lower_raw(), expanded.upper_raw());
         }
     }
@@ -308,35 +306,35 @@ ExactBoxType local_domain(const State& state) {
 //! \brief Bound the physical sum at the original point, preserving symbolic correlations.
 //! \details The invariant is used only for checking/reporting; no solver receives it.
 template<class State>
-X mass_enclosure(const State& state) {
-    if constexpr (std::is_same_v<State, P>) {
+FloatDPBounds mass_enclosure(const State& state) {
+    if constexpr (std::is_same_v<State, ApplicationBenchmark::ApplicationPatch>) {
         const auto values = state(probe());
         return values[0u] + values[1u] + values[2u];
     } else if constexpr (std::is_same_v<State, DirectionalState>) {
-        return state.observable(Matrix<X>(1u, 3u, X(1u, dp)), probe());
+        return state.observable(Matrix<FloatDPBounds>(1u, 3u, FloatDPBounds(1u, dp)), probe());
     } else {
         const auto values = state.polynomial_part()(probe());
         const auto radius = state.symbolic_remainder().support(
                                                           Vector<FloatDP>(3u, FloatDP(1u, dp)))
                                 .raw();
-        return values[0u] + values[1u] + values[2u] + X(-radius, radius);
+        return values[0u] + values[1u] + values[2u] + FloatDPBounds(-radius, radius);
     }
 }
 
 //! \brief Width of a reported directional enclosure, rounded upwards.
-FloatDP mass_width(const X& mass) {
+FloatDP mass_width(const FloatDPBounds& mass) {
     return sub(up, mass.upper_raw(), mass.lower_raw());
 }
 
 //! \brief Width of the independent local endpoint remainder in direction (1,1,1).
 //! \details This is the support width of the native error box, not the
 //! width of the actual local flow or a bound on total propagated error.
-FloatDP local_mass_injection_width(const P& endpoint) {
-    X radius(0u, dp);
+FloatDP local_mass_injection_width(const ApplicationBenchmark::ApplicationPatch& endpoint) {
+    FloatDPBounds radius(0u, dp);
     for (SizeType i = 0u; i != endpoint.result_size(); ++i) {
-        radius += X(endpoint.model(i).error().raw());
+        radius += FloatDPBounds(endpoint.model(i).error().raw());
     }
-    return (X(2u, dp) * radius).upper_raw();
+    return (FloatDPBounds(2u, dp) * radius).upper_raw();
 }
 
 //! \brief Directional observations for a single diagnostic step.
@@ -353,13 +351,13 @@ struct MassDiagnostics {
 //! the entire local physical domain, not only its centre. No mass
 //! conservation information is passed to the actual integration.
 template<class State>
-MassDiagnostics inspect_mass_propagation(const P& endpoint, const State& previous) {
-    P polynomial(endpoint);
+MassDiagnostics inspect_mass_propagation(const ApplicationBenchmark::ApplicationPatch& endpoint, const State& previous) {
+    ApplicationBenchmark::ApplicationPatch polynomial(endpoint);
     polynomial.clobber();
-    const auto identity = P::identity(polynomial.domain(), polynomial.properties());
+    const auto identity = ApplicationBenchmark::ApplicationPatch::identity(polynomial.domain(), polynomial.properties());
     const auto change = polynomial - identity;
     const auto drift_model = change.model(0u) + change.model(1u) + change.model(2u);
-    const X drift = cast_singleton(drift_model.range());
+    const FloatDPBounds drift = cast_singleton(drift_model.range());
     // For the chart, this diagnostic intentionally materializes a physical
     // copy: the result is not the chart update and is never carried.
     const auto propagated = [&]() {
@@ -444,7 +442,7 @@ Result run_trajectory(const IntegratorInterface& solver,
     AdaptiveStepProposal step_history(options.maximum_step, options.growth_interval);
     const auto original = current.domain();
     const StepSizeType retry_limit(DEFAULT_MINIMUM_STEP_SIZE.value());
-    std::optional<Matrix<X>> direction;
+    std::optional<Matrix<FloatDPBounds>> direction;
     while (result.elapsed < options.horizon && result.steps < options.maximum_steps) {
         const StepSizeType remaining = options.horizon - result.elapsed;
         StepSizeType proposal = options.step_strategy == "history" ? step_history.propose(remaining) : (remaining < options.maximum_step ? remaining : options.maximum_step);
@@ -597,7 +595,7 @@ Result run_trajectory(const IntegratorInterface& solver,
         result.patches += local.value().reach_models().size();
         if (options.mass_diagnostics != 0u) {
             result.cumulative_local_mass_width =
-                (X(result.cumulative_local_mass_width) + X(local_injection)).upper_raw();
+                (FloatDPBounds(result.cumulative_local_mass_width) + FloatDPBounds(local_injection)).upper_raw();
         }
         if (result.steps == 1u || duration < result.minimum_step) {
             result.minimum_step = duration;
@@ -621,12 +619,12 @@ Result run_trajectory(const IntegratorInterface& solver,
         }
         if (directional_certificate.has_value()) {
             const auto& certificate = directional_certificate.value();
-            const auto box_width = (X(2u, dp) * X(certificate.endpoint_box_radius)).upper_raw();
-            const auto certified_width = (X(2u, dp) * X(certificate.endpoint_radius)).upper_raw();
+            const auto box_width = (FloatDPBounds(2u, dp) * FloatDPBounds(certificate.endpoint_box_radius)).upper_raw();
+            const auto certified_width = (FloatDPBounds(2u, dp) * FloatDPBounds(certificate.endpoint_radius)).upper_raw();
             result.cumulative_directional_box_width =
-                (X(result.cumulative_directional_box_width) + X(box_width)).upper_raw();
+                (FloatDPBounds(result.cumulative_directional_box_width) + FloatDPBounds(box_width)).upper_raw();
             result.cumulative_directional_certified_width =
-                (X(result.cumulative_directional_certified_width) + X(certified_width)).upper_raw();
+                (FloatDPBounds(result.cumulative_directional_certified_width) + FloatDPBounds(certified_width)).upper_raw();
             ++result.directional_certified_steps;
             if (direction_checkpoint) {
                 std::cerr << diagnostic << " directional-diagnostic"
@@ -750,7 +748,7 @@ void measure(const Bench::ImplementationPathTrial& path,
     }
     const auto mass = mass_enclosure(current);
     const FloatDP mass_width = sub(up, mass.upper_raw(), mass.lower_raw());
-    const FloatDP mass_limit = (X(1u, dp) / X(100000u, dp)).lower_raw();
+    const FloatDP mass_limit = (FloatDPBounds(1u, dp) / FloatDPBounds(100000u, dp)).lower_raw();
     const bool verified = measured.status == "ok" && definitely(mass_width < mass_limit);
     const auto values = current(probe());
     std::string generators = "-";

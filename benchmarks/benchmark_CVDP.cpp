@@ -50,14 +50,12 @@
 namespace {
 using namespace Ariadne;
 namespace Bench = Ariadne::Benchmarking;
-using P = ValidatedVectorMultivariateTaylorFunctionModelDP;
-using X = FloatDPBounds;
 
 constexpr double tolerance_value = 1e-7;
 
 //! \brief DP dyadic cap rounded downward from the ARCH limit 1/50.
 StepSizeType arch_step_cap() {
-    return StepSizeType((X(1u, dp) / X(50u, dp)).lower_raw());
+    return StepSizeType((FloatDPBounds(1u, dp) / FloatDPBounds(50u, dp)).lower_raw());
 }
 
 //! \brief Positive integer or dyadic fraction, without a floating parse.
@@ -184,15 +182,15 @@ std::string scientific(double value) {
     return stream.str();
 }
 
-const P& native_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
-    const auto* native = dynamic_cast<const P*>(patch.raw_pointer());
+const ApplicationBenchmark::ApplicationPatch& native_patch(const ValidatedVectorMultivariateFunctionPatch& patch) {
+    const auto* native = dynamic_cast<const ApplicationBenchmark::ApplicationPatch*>(patch.raw_pointer());
     if (native == nullptr) {
         throw std::runtime_error("Benchmark requires a native DP Taylor patch");
     }
     return *native;
 }
 
-FloatDP max_width(const Vector<X>& values) {
+FloatDP max_width(const Vector<FloatDPBounds>& values) {
     FloatDP result(0u, dp);
     for (SizeType i = 0u; i != values.size(); ++i) {
         const FloatDP width = sub(up, values[i].upper_raw(), values[i].lower_raw());
@@ -234,21 +232,21 @@ std::string numerical_status(Operation operation) {
 
 //! \brief Fixed-chart continuation with optional integral selection.
 struct DirectionalState {
-    P coordinates;
+    ApplicationBenchmark::ApplicationPatch coordinates;
     std::optional<IntegrationDetail::DirectionalFlowChart> chart;
     bool guarded;
     SizeType integral_steps = 0u;
 
-    explicit DirectionalState(P initial, bool guard)
+    explicit DirectionalState(ApplicationBenchmark::ApplicationPatch initial, bool guard)
         : coordinates(std::move(initial)), chart(), guarded(guard) {}
     auto domain() const { return coordinates.domain(); }
     SizeType result_size() const { return coordinates.result_size(); }
-    P physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
+    ApplicationBenchmark::ApplicationPatch physical() const { return chart.has_value() ? chart->physical(coordinates) : coordinates; }
 };
 
 template<class State>
 ExactBoxType carried_domain(const State& state) {
-    if constexpr (std::is_same_v<State, P>) {
+    if constexpr (std::is_same_v<State, ApplicationBenchmark::ApplicationPatch>) {
         return cast_exact_box(UpperBoxType(state.range()));
     } else if constexpr (std::is_same_v<State, DirectionalState>) {
         return cast_exact_box(UpperBoxType(state.physical().range()));
@@ -260,7 +258,7 @@ ExactBoxType carried_domain(const State& state) {
 //! \brief Propagate full tube and independent endpoint with the chosen policy.
 template<class State>
 void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
-    if constexpr (std::is_same_v<State, P>) {
+    if constexpr (std::is_same_v<State, ApplicationBenchmark::ApplicationPatch>) {
         const auto result = compose_validated_flow_step(local,
                                                         ValidatedVectorMultivariateFunctionPatch(state));
         Bench::keep_alive(result.reach_models());
@@ -272,7 +270,7 @@ void trajectory_compose(State& state, const ValidatedIntegrationStep& local) {
     }
 }
 
-P initial_state() {
+ApplicationBenchmark::ApplicationPatch initial_state() {
     return ApplicationBenchmark::cvdp_initial_state();
 }
 
@@ -284,9 +282,9 @@ ExactBoxType local_domain(const State& state) {
     auto domain = carried_domain(state);
     const FloatDP padding(0.0000000000009094947017729282379150390625_x, dp);
     for (SizeType i = 0u; i != domain.dimension(); ++i) {
-        const X bounds = cast_singleton(domain[i]);
+        const FloatDPBounds bounds = cast_singleton(domain[i]);
         if (bounds.lower_raw() == bounds.upper_raw()) {
-            const X expanded = bounds + X(-padding, padding);
+            const FloatDPBounds expanded = bounds + FloatDPBounds(-padding, padding);
             domain[i] = IntervalDomainType(expanded.lower_raw(), expanded.upper_raw());
         }
     }
@@ -296,7 +294,7 @@ ExactBoxType local_domain(const State& state) {
 //! \brief Return the endpoint model remainder, materializing symbolic generators.
 template<class State>
 FloatDP endpoint_error(const State& state) {
-    if constexpr (std::is_same_v<State, P>) {
+    if constexpr (std::is_same_v<State, ApplicationBenchmark::ApplicationPatch>) {
         return state.error().raw();
     } else if constexpr (std::is_same_v<State, DirectionalState>) {
         return state.physical().error().raw();
@@ -313,7 +311,7 @@ void verify_state(const State& state, const ExactBoxType& original) {
     }
     const auto box = carried_domain(state);
     for (SizeType i = 0u; i != box.dimension(); ++i) {
-        const X bounds = cast_singleton(box[i]);
+        const FloatDPBounds bounds = cast_singleton(box[i]);
         if (!is_finite(bounds.lower_raw()) || !is_finite(bounds.upper_raw())) {
             throw std::runtime_error("CVDP returned nonfinite endpoint values");
         }
@@ -527,7 +525,7 @@ void measure(const Bench::ImplementationPathTrial& path,
             } }, [&] {
             const ScopedExponentialIntegrationProfile profile_scope(options.profile_enabled ? &profile_collection : nullptr);
             const ScopedFlowCompositionProfile composition_scope(
-                options.composition_profile_enabled && std::is_same_v<State,P> ? &composition_collection : nullptr);
+                options.composition_profile_enabled && std::is_same_v<State,ApplicationBenchmark::ApplicationPatch> ? &composition_collection : nullptr);
             measured = run_trajectory(*path.solver,field,options,current,label,path.name == "common"); }, [&] {
             if (expected.has_value()) {
                 const auto& prior = expected.value();
@@ -554,7 +552,7 @@ void measure(const Bench::ImplementationPathTrial& path,
                             std::to_string(record.calls),scientific(record.seconds)});
                     }
                 }
-                if (options.composition_profile_enabled && std::is_same_v<State,P>) {
+                if (options.composition_profile_enabled && std::is_same_v<State,ApplicationBenchmark::ApplicationPatch>) {
                     const auto round = std::to_string(round_index-runner.warmups()+1u);
                     const auto report = [&](const char* role, const FlowCompositionMeasurement& record) {
                         composition_report.add_row({method,policy,round,role,
@@ -602,7 +600,7 @@ void measure(const Bench::ImplementationPathTrial& path,
                         Bench::summarize(*entry.second));
     }
     const auto endpoint = carried_domain(current);
-    Vector<X> values(4u, X(0u, dp));
+    Vector<FloatDPBounds> values(4u, FloatDPBounds(0u, dp));
     for (SizeType i = 0u; i != values.size(); ++i) {
         values[i] = cast_singleton(endpoint[i]);
     }
