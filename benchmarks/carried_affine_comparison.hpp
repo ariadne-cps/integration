@@ -610,6 +610,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         std::vector<Bench::CarriedReachBox> reach_boxes;
         IntegrationDetail::AffineStepProfile profile;
         unsigned profile_rounds = 0u;
+        bool profile_signature_stable = true;
     };
     std::map<std::string, PairWork> legacy_work;
     for (const auto& configuration: configurations) {
@@ -627,7 +628,10 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
         unsigned round = 0u;
         IntegrationDetail::AffineStepProfile affine_profile;
         IntegrationDetail::AffineStepProfile measured_profile;
+        IntegrationDetail::AffineStepProfile first_measured_profile;
         unsigned profile_rounds = 0u;
+        bool have_first_measured_profile = false;
+        bool profile_signature_stable = true;
         IntegrationDetail::SweepingStepProfile sweeping_profile;
         (void)runner.run(label, options.samples, [&] {
                 result = Result(initial);
@@ -728,6 +732,12 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                                     static_cast<IntegrationDetail::AffineProfileEvent>(i))
                                 << " calls=" << affine_profile.events[i] << std::endl;
                         }
+                        if (!have_first_measured_profile) {
+                            first_measured_profile = affine_profile;
+                            have_first_measured_profile = true;
+                        } else if (!Bench::same_carried_profile_counts(first_measured_profile, affine_profile)) {
+                            profile_signature_stable = false;
+                        }
                         Bench::accumulate_carried_profile_counts(measured_profile, affine_profile);
                         ++profile_rounds;
                     }
@@ -741,7 +751,7 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
             if (!*configuration.expected_common) {
                 if (!legacy_work.emplace(configuration.pair_key,
                     PairWork{result.status, result.elapsed, result.work, endpoint_box, result.maximum_local_error,
-                             result.reach_boxes, measured_profile, profile_rounds}).second)
+                             result.reach_boxes, measured_profile, profile_rounds, profile_signature_stable}).second)
                     throw std::logic_error("Duplicate legacy carried comparison key");
             } else {
                 const auto legacy = legacy_work.find(configuration.pair_key);
@@ -802,6 +812,11 @@ void measure_configurations(const std::string& problem, const ValidatedVectorMul
                     std::cerr << " status=different-profile-round-count"
                               << " legacy-rounds=" << legacy->second.profile_rounds
                               << " common-rounds=" << profile_rounds;
+                } else if (!legacy->second.profile_signature_stable || !profile_signature_stable) {
+                    std::cerr << " status=unstable-profile-count-signature"
+                              << " legacy-stable=" << legacy->second.profile_signature_stable
+                              << " common-stable=" << profile_signature_stable
+                              << " measured-rounds=" << profile_rounds;
                 } else {
                     const auto counts = Bench::compare_carried_profile_counts(legacy->second.profile,
                                                                               measured_profile);

@@ -639,6 +639,25 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_EXPECT_EQUAL(comparison.common_event_calls, 1u);
     }
 
+    //! \brief Detect profile invocation-count variation across measured rounds, ignoring time values.
+    void test_stable_carried_profile_count_signature() {
+        using Ariadne::Benchmarking::same_carried_profile_counts;
+        IntegrationDetail::AffineStepProfile first, same, different;
+        const auto generation = static_cast<std::size_t>(IntegrationDetail::AffineProfileStage::ProducerGeneration);
+        const auto accepted = static_cast<std::size_t>(IntegrationDetail::AffineProfileEvent::CoveringAccepted);
+        first.measurements[generation].calls = 4u;
+        first.events[accepted] = 2u;
+        same = first;
+        same.measurements[generation].seconds = 0.125;
+        ARIADNE_TESTING_PROVE(same_carried_profile_counts(first, same));
+        different = first;
+        different.measurements[generation].calls = 5u;
+        ARIADNE_TESTING_PROVE(!same_carried_profile_counts(first, different));
+        different = first;
+        different.events[accepted] = 3u;
+        ARIADNE_TESTING_PROVE(!same_carried_profile_counts(first, different));
+    }
+
     //! \brief Aggregate only measured profile counts, excluding warmups and inclusive durations.
     void test_accumulate_carried_profile_counts() {
         using Ariadne::Benchmarking::accumulate_carried_profile_counts;
@@ -1923,6 +1942,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_reach_quality);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_profile_count_signature);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_accumulate_carried_profile_counts);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_stable_carried_profile_count_signature);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);

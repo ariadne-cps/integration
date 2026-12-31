@@ -120,9 +120,6 @@ struct CarriedProfileCountComparison {
     bool equal() const noexcept { return stage_differences == 0u && event_differences == 0u; }
 };
 
-//! \brief Compare only the invocation/event counters explicitly instrumented by the profile.
-//! \details These are not counts of every arithmetic operation or a proof of
-//! equivalent numerical work.
 //! \brief Add measured-round invocation/event counts without accumulating inclusive times.
 inline void accumulate_carried_profile_counts(
     IntegrationDetail::AffineStepProfile& total,
@@ -152,6 +149,13 @@ inline CarriedProfileCountComparison compare_carried_profile_counts(
         if (lhs != rhs) ++result.event_differences;
     }
     return result;
+}
+
+//! \brief Compare invocation/event signatures while ignoring inclusive durations.
+inline bool same_carried_profile_counts(
+    const IntegrationDetail::AffineStepProfile& lhs,
+    const IntegrationDetail::AffineStepProfile& rhs) {
+    return compare_carried_profile_counts(lhs, rhs).equal();
 }
 
 //! \brief Compare physical boxes, not the underlying function enclosures.
