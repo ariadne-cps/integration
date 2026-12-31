@@ -26,6 +26,8 @@
  *  @brief Analytic tests of the independent classical posterior backend.
  */
 
+#include <string_view>
+
 #include "function/taylor_function.hpp"
 #include "integration/posterior_taylor_integrator.hpp"
 #include "integration/symbolic_flow_step.hpp"
@@ -249,10 +251,21 @@ class TestPosteriorTaylorIntegrator : public Ariadne::Testing::ContextFixture {
         const ExactBoxType maximal_point(1u, IntervalDomainType(largest, largest));
         const PosteriorTaylorIntegrator solver(StepMaximumError(1e-3));
 
-        // Even a stationary candidate at the largest finite state can have an overflowing range bound.
+        // At the largest finite state, either the candidate range is already
+        // nonfinite or the outward expansion by the positive trial radius
+        // overflows. Both are legitimate rejection points; a successful step
+        // or a failure of an unrelated certificate check is not expected.
         const EffectiveVectorMultivariateFunction stationary{EffectiveScalarMultivariateFunction::constant(1u, 0u)};
-        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(
-            FlowTimeStepException, solver.step(stationary, maximal_point, StepSizeType(1u)), "Nonfinite Taylor posterior patch range");
+        bool rejected_at_range_boundary = false;
+        try {
+            (void)solver.step(stationary, maximal_point, StepSizeType(1u));
+        } catch (const FlowTimeStepException& error) {
+            const std::string_view diagnostic(error.what());
+            ARIADNE_TESTING_PROVE(diagnostic == "Nonfinite Taylor posterior patch range" ||
+                                  diagnostic == "Nonfinite Taylor posterior trial domain");
+            rejected_at_range_boundary = true;
+        }
+        ARIADNE_TESTING_PROVE(rejected_at_range_boundary);
 
         // The residual at zero is exact but its trial enclosure intersects the pole at one.
         const EffectiveVectorMultivariateFunction singular{x / (1 - x)};
