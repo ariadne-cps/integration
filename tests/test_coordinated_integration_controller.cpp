@@ -718,6 +718,50 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         }
     }
 
+    //! \brief Attribute the two local-map transformations without changing the certified result.
+    void test_local_map_profile_stages() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType cap(0.03125_x);
+        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
+        const ValidatedVectorMultivariateFunctionPatch mapping(
+            ValidatedVectorMultivariateTaylorFunctionModelDP::identity(chart, sweeper));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        const GradedTaylorPicardIntegrator prototype{StepMaximumError(1e-7), Order(8u)};
+        auto baseline = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "common", false, 16u);
+        auto measured = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "common", false, 16u);
+        const ValidatedIntegrationRequest request(field, mapping, suggest(cap));
+        const auto ordinary = baseline.front().solver->step(request);
+        AffineStepProfile profile;
+        const auto observed = [&]() {
+            const ScopedAffineStepProfile scope(&profile);
+            return measured.front().solver->step(request);
+        }();
+        Ariadne::Benchmarking::require_implementation_path(ordinary, true);
+        Ariadne::Benchmarking::require_implementation_path(observed, true);
+        const auto calls = [&](AffineProfileStage stage) {
+            return profile.measurements[static_cast<std::size_t>(stage)].calls;
+        };
+        const auto restriction_calls = calls(AffineProfileStage::ProducerLocalForwardRestriction);
+        const auto section_calls = calls(AffineProfileStage::ProducerLocalEndpointSection);
+        const auto preparation_calls = calls(AffineProfileStage::ProducerLocalMapPreparation);
+        ARIADNE_TESTING_PROVE(restriction_calls > 0u);
+        ARIADNE_TESTING_PROVE(section_calls > 0u);
+        ARIADNE_TESTING_PROVE(restriction_calls <= preparation_calls);
+        ARIADNE_TESTING_PROVE(section_calls <= preparation_calls);
+        ARIADNE_TESTING_EXPECT_EQUAL(observed.final_time().get_d(), ordinary.final_time().get_d());
+        ARIADNE_TESTING_EXPECT_EQUAL(observed.evolve_model().domain(), ordinary.evolve_model().domain());
+        ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(observed.evolve_model().range())) ==
+                              cast_exact_box(UpperBoxType(ordinary.evolve_model().range())));
+        ARIADNE_TESTING_EXPECT_EQUAL(observed.reach_models().size(), ordinary.reach_models().size());
+        for (SizeType i = 0u; i != ordinary.reach_models().size(); ++i) {
+            ARIADNE_TESTING_EXPECT_EQUAL(observed.reach_models()[i].domain(), ordinary.reach_models()[i].domain());
+            ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(observed.reach_models()[i].range())) ==
+                                  cast_exact_box(UpperBoxType(ordinary.reach_models()[i].range())));
+        }
+    }
+
     //! \brief Exercise actual CVDP/ROBE25 physical fixtures without running a performance benchmark.
     void test_application_carried_paths() {
         const auto check_problem = [&](const std::string& problem, const IntegratorBase& prototype,
@@ -1944,6 +1988,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_accumulate_carried_profile_counts);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_stable_carried_profile_count_signature);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_local_map_profile_stages);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);

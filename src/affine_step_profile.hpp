@@ -46,6 +46,8 @@ enum class AffineProfileStage : std::size_t {
     PicardJacobian,
     PicardDefectRange,
     PicardDefectConstruction,
+    ProducerLocalForwardRestriction,
+    ProducerLocalEndpointSection,
     Count
 };
 
@@ -236,6 +238,10 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
             return "picard-defect-range";
         case AffineProfileStage::PicardDefectConstruction:
             return "picard-defect-construction";
+        case AffineProfileStage::ProducerLocalForwardRestriction:
+            return "producer-local-forward-restriction";
+        case AffineProfileStage::ProducerLocalEndpointSection:
+            return "producer-local-endpoint-section";
         case AffineProfileStage::Count:
             break;
         default:

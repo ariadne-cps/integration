@@ -224,8 +224,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                     const auto& point = ordinary_native_point(*native);
                     auto forward_domain = point.domain();
                     forward_domain[time_index] = forward_time;
-                    auto forward_point = layout.elapsed_time_last ? point : restriction(point, forward_domain);
-                    auto endpoint = partial_evaluate(forward_point, time_index, StepSizeType(forward_time.upper_bound()));
+                    auto forward_point = [&]() -> Model {
+                        if (layout.elapsed_time_last) return point;
+                        AffineProfileTimer restriction_timer(AffineProfileStage::ProducerLocalForwardRestriction);
+                        return restriction(point, forward_domain);
+                    }();
+                    auto endpoint = [&]() {
+                        AffineProfileTimer section_timer(AffineProfileStage::ProducerLocalEndpointSection);
+                        return partial_evaluate(forward_point, time_index, StepSizeType(forward_time.upper_bound()));
+                    }();
                     std::vector<Model> reaches;
                     reaches.push_back(std::move(forward_point));
                     return {std::move(reaches), std::move(endpoint)};
