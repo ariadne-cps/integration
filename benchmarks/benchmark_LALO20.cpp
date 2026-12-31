@@ -37,6 +37,7 @@
 #include "integration/integrator.hpp"
 
 #include "ariadne-benchmarking.hpp"
+#include "logging/logging.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -212,6 +213,7 @@ const char* instance_name(unsigned instance) {
 
 int main(int argc, const char* argv[]) {
     try {
+        Ariadne::Logger::instance().configuration().set_handles_multiline_output(false);
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("lalo20", {make_valued_argument_parser("", "integrator", "ordinary-comparison, taylor-picard, graded-taylor-picard, graded-taylor-series, graded-taylor-series-qr, exponential-series, continuation-comparison, continuation-reference-comparison, affine-reference-comparison (default), affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15",

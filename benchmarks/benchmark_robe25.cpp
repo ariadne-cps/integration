@@ -46,6 +46,7 @@
 #include "integration/symbolic_flow_step.hpp"
 
 #include "ariadne-benchmarking.hpp"
+#include "logging/logging.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -804,6 +805,7 @@ void compare(const IntegratorInterface& solver,
 
 int main(int argc, const char* argv[]) {
     try {
+        Ariadne::Logger::instance().configuration().set_handles_multiline_output(false);
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("robe25", {make_valued_argument_parser("", "instance", "ROBE25 instance 1,2,3 or all",

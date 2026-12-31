@@ -47,6 +47,7 @@
 #include "integration/symbolic_flow_step.hpp"
 
 #include "ariadne-benchmarking.hpp"
+#include "logging/logging.hpp"
 
 namespace {
 using namespace Ariadne;
@@ -664,6 +665,7 @@ void compare(const IntegratorInterface& solver,
 
 int main(int argc, const char* argv[]) {
     try {
+        Ariadne::Logger::instance().configuration().set_handles_multiline_output(false);
         Bench::CommandLine command_line;
         Options options;
         command_line.add(CommandLineContribution("cvdp", {make_valued_argument_parser("", "integrator", "continuation-comparison, continuation-reference-comparison, graded-series, graded-gronwall, graded-picard, posterior-taylor, exponential-graded, exponential-interp, affine-comparison, affine-gronwall, affine-gronwall-patch, affine-series, affine-series-physical, affine-series-original, affine-series-original-physical, affine-series-physical-endpoint, affine-gronwall-series, affine-gronwall-series-physical, affine-gronwall-series-degree15 or all; carried scope also supports taylor-picard, taylor-series, taylor-series-bounder (included in carried all)",
