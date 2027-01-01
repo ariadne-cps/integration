@@ -20,6 +20,8 @@ set(UNIT_TESTS
     test_composition_accuracy
     test_partition_continuation
     test_conditioned_continuation
+    test_output_compression
+    test_symbolic_continuation
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
@@ -64,6 +66,12 @@ set(test_partition_continuation_case_label partition-continuation)
 set(test_conditioned_continuation_case_macro CONDITIONED_CONTINUATION_CASE)
 set(test_conditioned_continuation_case_manifest conditioned_continuation_cases.inc)
 set(test_conditioned_continuation_case_label conditioned-continuation)
+set(test_output_compression_case_macro OUTPUT_COMPRESSION_CASE)
+set(test_output_compression_case_manifest output_compression_cases.inc)
+set(test_output_compression_case_label output-compression)
+set(test_symbolic_continuation_case_macro SYMBOLIC_CONTINUATION_CASE)
+set(test_symbolic_continuation_case_manifest symbolic_continuation_cases.inc)
+set(test_symbolic_continuation_case_label symbolic-continuation)
 
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
