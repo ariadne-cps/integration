@@ -14,6 +14,7 @@ set(UNIT_TESTS
     test_coordinated_integration_controller
     test_parameter_partition
     test_native_parameter_step
+    test_picard_evidence
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
@@ -33,23 +34,26 @@ if(NOT INTEGRATION_TEST_TIMEOUT_SECONDS MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "INTEGRATION_TEST_TIMEOUT_SECONDS must be a positive integer")
 endif()
 
+# Opt-in per-case registration; keep existing labels for CI and local use.
+set(test_coordinated_integration_controller_case_macro COORDINATED_CONTROLLER_CASE)
+set(test_coordinated_integration_controller_case_manifest coordinated_integration_controller_cases.inc)
+set(test_coordinated_integration_controller_case_label coordinated-controller)
+set(test_native_parameter_step_case_macro NATIVE_PARAMETER_CASE)
+set(test_native_parameter_step_case_manifest native_parameter_step_cases.inc)
+set(test_native_parameter_step_case_label native-parameter-step)
+set(test_picard_evidence_case_macro PICARD_EVIDENCE_CASE)
+set(test_picard_evidence_case_manifest picard_evidence_cases.inc)
+set(test_picard_evidence_case_label picard-evidence)
+
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
     target_link_libraries(${TEST} PRIVATE ariadne-integration integration ariadne-testing)
-    if("${TEST}" STREQUAL "test_coordinated_integration_controller" OR
-       "${TEST}" STREQUAL "test_native_parameter_step")
-        # A single registration manifest is also consumed by the C++ runner.
-        # Keep one executable for coverage and compilation; isolate each case
-        # in its own CTest process for parallelism and precise timeout reports.
-        if("${TEST}" STREQUAL "test_coordinated_integration_controller")
-            set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/coordinated_integration_controller_cases.inc")
-            set(_case_macro COORDINATED_CONTROLLER_CASE)
-            set(_case_label coordinated-controller)
-        else()
-            set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/native_parameter_step_cases.inc")
-            set(_case_macro NATIVE_PARAMETER_CASE)
-            set(_case_label native-parameter-step)
-        endif()
+    if(DEFINED ${TEST}_case_macro)
+        # One manifest supplies both CTest and the corresponding C++ runner.
+        # Every registered regression has its own process and timeout.
+        set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/${${TEST}_case_manifest}")
+        set(_case_macro "${${TEST}_case_macro}")
+        set(_case_label "${${TEST}_case_label}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_manifest}")
         file(STRINGS "${_manifest}" _entries)
         set(_cases)
