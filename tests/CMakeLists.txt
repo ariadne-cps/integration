@@ -17,6 +17,7 @@ set(UNIT_TESTS
     test_picard_evidence
     test_series_evidence
     test_step_orchestration
+    test_composition_accuracy
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
@@ -52,6 +53,9 @@ set(test_series_evidence_case_label series-evidence)
 set(test_step_orchestration_case_macro STEP_ORCHESTRATION_CASE)
 set(test_step_orchestration_case_manifest step_orchestration_cases.inc)
 set(test_step_orchestration_case_label step-orchestration)
+set(test_composition_accuracy_case_macro COMPOSITION_ACCURACY_CASE)
+set(test_composition_accuracy_case_manifest composition_accuracy_cases.inc)
+set(test_composition_accuracy_case_label composition-accuracy)
 
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
