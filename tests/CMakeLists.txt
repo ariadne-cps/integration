@@ -36,7 +36,7 @@ endif()
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
     target_link_libraries(${TEST} PRIVATE ariadne-integration integration ariadne-testing)
-    if(TEST STREQUAL "test_coordinated_integration_controller")
+    if("${TEST}" STREQUAL "test_coordinated_integration_controller")
         # A single registration manifest is also consumed by the C++ runner.
         # Keep one executable for coverage and compilation; isolate each case
         # in its own CTest process for parallelism and precise timeout reports.
