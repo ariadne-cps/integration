@@ -26,11 +26,48 @@ set(UNIT_TESTS
     test_polynomial_procedure
 )
 
+# Bound every Integration C++ test process, including coverage and sanitizer
+# builds. A timeout is a failure, never a skipped or passing test.
+set(INTEGRATION_TEST_TIMEOUT_SECONDS 120 CACHE STRING "Timeout per Integration C++ test process (seconds)")
+if(NOT INTEGRATION_TEST_TIMEOUT_SECONDS MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "INTEGRATION_TEST_TIMEOUT_SECONDS must be a positive integer")
+endif()
+
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
     target_link_libraries(${TEST} PRIVATE ariadne-integration integration ariadne-testing)
-    add_test(NAME ${TEST} COMMAND $<TARGET_FILE:${TEST}> --concise --logtonull)
-    set_property(TEST ${TEST} PROPERTY LABELS "integration")
+    if(TEST STREQUAL "test_coordinated_integration_controller")
+        # A single registration manifest is also consumed by the C++ runner.
+        # Keep one executable for coverage and compilation; isolate each case
+        # in its own CTest process for parallelism and precise timeout reports.
+        set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/coordinated_integration_controller_cases.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_manifest}")
+        file(STRINGS "${_manifest}" _entries)
+        set(_cases)
+        foreach(_entry IN LISTS _entries)
+            if(NOT _entry MATCHES "^COORDINATED_CONTROLLER_CASE\\((test_[A-Za-z0-9_]+)\\)$")
+                message(FATAL_ERROR "Invalid controller test registration: ${_entry}")
+            endif()
+            set(_case "${CMAKE_MATCH_1}")
+            if(_case IN_LIST _cases)
+                message(FATAL_ERROR "Duplicate controller test registration: ${_case}")
+            endif()
+            list(APPEND _cases "${_case}")
+            set(_name "${TEST}.${_case}")
+            add_test(NAME "${_name}" COMMAND $<TARGET_FILE:${TEST}> --case "${_case}" --concise --logtonull)
+            set_tests_properties("${_name}" PROPERTIES
+                LABELS "integration;coordinated-controller"
+                TIMEOUT "${INTEGRATION_TEST_TIMEOUT_SECONDS}")
+        endforeach()
+        if(NOT _cases)
+            message(FATAL_ERROR "No controller test cases registered")
+        endif()
+    else()
+        add_test(NAME ${TEST} COMMAND $<TARGET_FILE:${TEST}> --concise --logtonull)
+        set_tests_properties(${TEST} PROPERTIES
+            LABELS "integration"
+            TIMEOUT "${INTEGRATION_TEST_TIMEOUT_SECONDS}")
+    endif()
 endforeach()
 
 add_custom_target(tests)

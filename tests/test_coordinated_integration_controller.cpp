@@ -8,9 +8,11 @@
  *  @brief Exercise the public continuation controller without private headers.
  */
 
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "function/taylor_multifunction.hpp"
@@ -2035,35 +2037,36 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 } // namespace
 
 int main(int argc, char** argv) {
-    ARIADNE_TESTING_SUITE("test_coordinated_integration_controller");
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_controller);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_lalo20_paired_legacy_common_paths);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_dp_composition_only_paths);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_work_schedule);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_endpoint_quality);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_carried_reach_quality);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_paired_profile_count_signature);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_accumulate_carried_profile_counts);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_stable_carried_profile_count_signature);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_local_map_profile_stages);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_initial_observation_profile);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_correlated_reconditioning);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_bound_preflight_before_blocked_reconditioning);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_directional_continuation);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_duration_controller);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_local_accuracy_controller);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_composition_accuracy_controller);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_interval_inclusion_composition_accuracy);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_controller_retry);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_conditioned_inclusion_continuation);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_symbolic_directional_inclusion);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_reconditioning_contract_violations);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_coordinated_reconditioning_affine_bound_rejection);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_standalone_reconditioning);
-    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_directional_conditioned_inclusion_reconditioning);
-    return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
+    // Each CTest invocation registers a complete one-case suite, rather
+    // than treating a filtered (partial) Testing run as a full success.
+    std::string selected;
+    std::vector<const char*> arguments{argv[0]};
+    int first = 1;
+    if (argc > 1 && std::string_view(argv[1]) == "--case") {
+        if (argc < 3 || std::string_view(argv[2]).empty()) {
+            std::cerr << "--case requires an exact controller test name\n";
+            return 2;
+        }
+        selected = argv[2];
+        first = 3;
+    }
+    for (int i = first; i < argc; ++i) arguments.push_back(argv[i]);
+
+    const std::string name = selected.empty() ? "test_coordinated_integration_controller"
+        : "test_coordinated_integration_controller." + selected;
+    ARIADNE_TESTING_SUITE(name);
+    std::size_t registered = 0u;
+#define COORDINATED_CONTROLLER_CASE(method)                                      \
+    if (selected.empty() || selected == #method) {                                \
+        ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, method);    \
+        ++registered;                                                            \
+    }
+#include "coordinated_integration_controller_cases.inc"
+#undef COORDINATED_CONTROLLER_CASE
+    if (registered == 0u) {
+        std::cerr << "Unknown controller test case: " << selected << '\n';
+        return 2;
+    }
+    return Ariadne::Testing::run_logging_suite(ariadne_test_suite,
+        static_cast<int>(arguments.size()), arguments.data());
 }
