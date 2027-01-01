@@ -13,7 +13,9 @@ set(UNIT_TESTS
     test_symbolic_flow_step
     test_coordinated_integration_controller
     test_parameter_partition
-    test_native_parameter_step
+    test_numerical_bounding
+    test_posterior_exponential_evidence
+    test_numerical_request
     test_picard_evidence
     test_series_evidence
     test_step_orchestration
@@ -45,9 +47,15 @@ endif()
 set(test_coordinated_integration_controller_case_macro COORDINATED_CONTROLLER_CASE)
 set(test_coordinated_integration_controller_case_manifest coordinated_integration_controller_cases.inc)
 set(test_coordinated_integration_controller_case_label coordinated-controller)
-set(test_native_parameter_step_case_macro NATIVE_PARAMETER_CASE)
-set(test_native_parameter_step_case_manifest native_parameter_step_cases.inc)
-set(test_native_parameter_step_case_label native-parameter-step)
+set(test_numerical_bounding_case_macro NUMERICAL_BOUNDING_CASE)
+set(test_numerical_bounding_case_manifest numerical_bounding_cases.inc)
+set(test_numerical_bounding_case_label numerical-bounding)
+set(test_posterior_exponential_evidence_case_macro POSTERIOR_EXPONENTIAL_EVIDENCE_CASE)
+set(test_posterior_exponential_evidence_case_manifest posterior_exponential_evidence_cases.inc)
+set(test_posterior_exponential_evidence_case_label posterior-exponential-evidence)
+set(test_numerical_request_case_macro NUMERICAL_REQUEST_CASE)
+set(test_numerical_request_case_manifest numerical_request_cases.inc)
+set(test_numerical_request_case_label numerical-request)
 set(test_picard_evidence_case_macro PICARD_EVIDENCE_CASE)
 set(test_picard_evidence_case_manifest picard_evidence_cases.inc)
 set(test_picard_evidence_case_label picard-evidence)
