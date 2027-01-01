@@ -920,7 +920,8 @@ class TestPreconditionedIntegrator : public Ariadne::Testing::ContextFixture {
             "producer-argument-preparation", "producer-carried-map-assembly", "producer-local-certification",
             "composition-kernel", "picard-auxiliary-integral", "picard-point-range",
             "picard-jacobian", "picard-defect-range", "picard-defect-construction",
-            "producer-local-forward-restriction", "producer-local-endpoint-section"});
+            "producer-local-forward-restriction", "producer-local-endpoint-section",
+            "producer-initial-default-range", "producer-initial-bernstein-observation"});
         static_assert(stages.size() == AffineStepProfile::stage_count);
         for (std::size_t i = 0u; i != stages.size(); ++i) {
             ARIADNE_TESTING_EXPECT_EQUAL(std::string_view(affine_profile_stage_name(static_cast<AffineProfileStage>(i))), stages[i]);

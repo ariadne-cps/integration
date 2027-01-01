@@ -177,9 +177,15 @@ std::unique_ptr<IntegrationDetail::NumericalProducerInterface<Raw>> make_ordinar
                             throw std::invalid_argument("Inexact native factory projection");
                     return request.initial();
                 }
-                const auto default_range = outward_function_chart(concrete.range(), concrete.precision());
+                const auto default_range = [&]() {
+                    AffineProfileTimer timer(AffineProfileStage::ProducerInitialDefaultRange);
+                    return outward_function_chart(concrete.range(), concrete.precision());
+                }();
                 const auto chart = concrete.domain();
-                full_state_observation = carried_argument_range(concrete, chart, chart);
+                {
+                    AffineProfileTimer timer(AffineProfileStage::ProducerInitialBernsteinObservation);
+                    full_state_observation = carried_argument_range(concrete, chart, chart);
+                }
                 const auto observed = hull(default_range,
                     outward_function_chart(*full_state_observation, concrete.precision()));
                 return symbolic ? hull(request.initial(), observed) : observed;

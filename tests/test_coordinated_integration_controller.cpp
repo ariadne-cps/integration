@@ -750,6 +750,11 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         ARIADNE_TESTING_PROVE(section_calls > 0u);
         ARIADNE_TESTING_PROVE(restriction_calls <= preparation_calls);
         ARIADNE_TESTING_PROVE(section_calls <= preparation_calls);
+        const auto default_range_calls = calls(AffineProfileStage::ProducerInitialDefaultRange);
+        const auto observation_calls = calls(AffineProfileStage::ProducerInitialBernsteinObservation);
+        ARIADNE_TESTING_PROVE(default_range_calls > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(default_range_calls, observation_calls);
+        ARIADNE_TESTING_PROVE(default_range_calls <= calls(AffineProfileStage::ProducerGeneration));
         ARIADNE_TESTING_EXPECT_EQUAL(observed.final_time().get_d(), ordinary.final_time().get_d());
         ARIADNE_TESTING_EXPECT_EQUAL(observed.evolve_model().domain(), ordinary.evolve_model().domain());
         ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(observed.evolve_model().range())) ==
@@ -760,6 +765,59 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             ARIADNE_TESTING_PROVE(cast_exact_box(UpperBoxType(observed.reach_models()[i].range())) ==
                                   cast_exact_box(UpperBoxType(ordinary.reach_models()[i].range())));
         }
+    }
+
+    //! \brief Observe the same initial-range operations at native MP precision.
+    void test_native_mp_initial_observation_profile() {
+        using namespace IntegrationDetail;
+        using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
+        const MultiplePrecision precision(128_bits);
+        const FloatMP limit(0.0078125_x, precision);
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
+        const StepSizeType cap(0.03125_x);
+        const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+        const ValidatedVectorMultivariateFunctionPatch mapping(Patch::identity(chart, sweeper));
+        const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
+        GradedTaylorPicardIntegrator baseline{StepMaximumError(0.0078125), Order(4u)};
+        GradedTaylorPicardIntegrator measured{StepMaximumError(0.0078125), Order(4u)};
+        baseline.set_native_mp_sweeper(sweeper);
+        measured.set_native_mp_sweeper(sweeper);
+        const ValidatedIntegrationRequest request(field, mapping, suggest(cap));
+        const auto ordinary = baseline.step_native(request, limit);
+        AffineStepProfile profile;
+        const auto observed = [&]() {
+            const ScopedAffineStepProfile scope(&profile);
+            return measured.step_native(request, limit);
+        }();
+        const auto calls = [&](AffineProfileStage stage) {
+            return profile.measurements[static_cast<std::size_t>(stage)].calls;
+        };
+        const auto default_range_calls = calls(AffineProfileStage::ProducerInitialDefaultRange);
+        ARIADNE_TESTING_PROVE(default_range_calls > 0u);
+        ARIADNE_TESTING_EXPECT_EQUAL(default_range_calls, calls(AffineProfileStage::ProducerInitialBernsteinObservation));
+        ARIADNE_TESTING_PROVE(default_range_calls <= calls(AffineProfileStage::ProducerGeneration));
+        ARIADNE_TESTING_EXPECT_EQUAL(observed.final_time(), ordinary.final_time());
+        const auto compare = [&](const ValidatedVectorMultivariateFunctionPatch& a,
+                                 const ValidatedVectorMultivariateFunctionPatch& b) {
+            const auto* native_a = dynamic_cast<const Patch*>(a.raw_pointer());
+            const auto* native_b = dynamic_cast<const Patch*>(b.raw_pointer());
+            ARIADNE_TESTING_REQUIRE(native_a != nullptr && native_b != nullptr);
+            ARIADNE_TESTING_EXPECT_EQUAL(native_a->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(native_b->precision(), precision);
+            ARIADNE_TESTING_EXPECT_EQUAL(native_a->domain(), native_b->domain());
+            const auto ra = native_a->range(), rb = native_b->range();
+            ARIADNE_TESTING_REQUIRE(ra.dimension() == rb.dimension());
+            for (SizeType i = 0u; i != ra.dimension(); ++i) {
+                ARIADNE_TESTING_PROVE(ra[i].lower_bound().raw() == rb[i].lower_bound().raw());
+                ARIADNE_TESTING_PROVE(ra[i].upper_bound().raw() == rb[i].upper_bound().raw());
+            }
+            ARIADNE_TESTING_PROVE(native_a->error().raw() == native_b->error().raw());
+        };
+        compare(observed.evolve_model(), ordinary.evolve_model());
+        ARIADNE_TESTING_REQUIRE(observed.reach_models().size() == ordinary.reach_models().size());
+        for (SizeType i = 0u; i != ordinary.reach_models().size(); ++i)
+            compare(observed.reach_models()[i], ordinary.reach_models()[i]);
     }
 
     //! \brief Exercise actual CVDP/ROBE25 physical fixtures without running a performance benchmark.
@@ -1989,6 +2047,7 @@ int main(int argc, char** argv) {
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_stable_carried_profile_count_signature);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_ordinary_carried_benchmark_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_local_map_profile_stages);
+    ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_initial_observation_profile);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_application_carried_paths);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_public_mp_controller);
     ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, test_native_mp_reconditioning_transaction);

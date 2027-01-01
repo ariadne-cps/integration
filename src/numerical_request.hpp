@@ -35,6 +35,7 @@
 #include <variant>
 #include <cstddef>
 
+#include "affine_step_profile.hpp"
 #include "flow_argument_coordinates.hpp"
 #include "native_symbolic_flow.hpp"
 #include "function/taylor_function.hpp"
@@ -498,8 +499,14 @@ inline ExactBoxType native_initial_domain(const FixedNumericalRequest& request,
     full_observation.reset();
     if (!request.has_initial_mapping()) return request.initial();
     const auto chart = mapping.domain();
-    const auto default_range = cast_exact_box(UpperBoxType(mapping.range()));
-    full_observation = carried_argument_observation(mapping, chart, chart);
+    const auto default_range = [&]() {
+        AffineProfileTimer timer(AffineProfileStage::ProducerInitialDefaultRange);
+        return cast_exact_box(UpperBoxType(mapping.range()));
+    }();
+    {
+        AffineProfileTimer timer(AffineProfileStage::ProducerInitialBernsteinObservation);
+        full_observation = carried_argument_observation(mapping, chart, chart);
+    }
     const auto observed = hull(default_range, *full_observation);
     return request.has_symbolic_state() ? hull(request.initial(), observed) : observed;
 }

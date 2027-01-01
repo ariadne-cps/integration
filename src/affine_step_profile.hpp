@@ -48,6 +48,8 @@ enum class AffineProfileStage : std::size_t {
     PicardDefectConstruction,
     ProducerLocalForwardRestriction,
     ProducerLocalEndpointSection,
+    ProducerInitialDefaultRange,
+    ProducerInitialBernsteinObservation,
     Count
 };
 
@@ -242,6 +244,10 @@ inline const char* affine_profile_stage_name(AffineProfileStage stage) noexcept 
             return "producer-local-forward-restriction";
         case AffineProfileStage::ProducerLocalEndpointSection:
             return "producer-local-endpoint-section";
+        case AffineProfileStage::ProducerInitialDefaultRange:
+            return "producer-initial-default-range";
+        case AffineProfileStage::ProducerInitialBernsteinObservation:
+            return "producer-initial-bernstein-observation";
         case AffineProfileStage::Count:
             break;
         default:
