@@ -15,6 +15,7 @@ set(UNIT_TESTS
     test_parameter_partition
     test_native_parameter_step
     test_picard_evidence
+    test_series_evidence
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
@@ -44,6 +45,9 @@ set(test_native_parameter_step_case_label native-parameter-step)
 set(test_picard_evidence_case_macro PICARD_EVIDENCE_CASE)
 set(test_picard_evidence_case_manifest picard_evidence_cases.inc)
 set(test_picard_evidence_case_label picard-evidence)
+set(test_series_evidence_case_macro SERIES_EVIDENCE_CASE)
+set(test_series_evidence_case_manifest series_evidence_cases.inc)
+set(test_series_evidence_case_label series-evidence)
 
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
