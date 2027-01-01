@@ -26,7 +26,10 @@
  *  @brief Requested numerical duration takes precedence over temporal reduction.
  */
 
+#include <iostream>
 #include <new>
+#include <string>
+#include <string_view>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -12275,164 +12278,36 @@ class TestNativeParameterStep : public Ariadne::Testing::ContextFixture {
 } // namespace
 
 int main(int argc, char** argv) {
-    ARIADNE_TESTING_SUITE("test_native_parameter_step");
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_evidence);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_partition_proof);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_series_interpolation_bound);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_candidate);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_classical_series_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_timed_additive_producers);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prescribed_series_steep_clock);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_proposal_clock);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_self_bounding_series_extended_chart);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_taylor_picard_adaptive_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_adaptive_nonrepresentable_relative_time);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_picard_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_polynomial_error);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_affine_series_polynomial_error);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_physical_series_tube);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_series_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_gronwall_materialized_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_legacy_bounder_fixed_adapter);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_fixed_duration_bounding);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounded_base_partition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_optional_candidate);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_bounding_search_continuation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_refine_before_halving);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_duration_ladder);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_exact_common_retry_floor);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_same_duration_alternatives);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_posterior_assembly);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_completion_restart);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_exact_completion_restart_floor);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_coordinated_restart);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_directional_completion);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_numerical_coordinates);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_retuning_contract);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_local_accuracy_controller);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_interval_composition_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_composition_chart);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_implicit_symbolic_composition_chart);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_horner_rollback_retry);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_horner_temporal_retry);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_composition_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_certified_equation_tube_provenance);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_external_patch_factory);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_legacy_external_factory_representation_baseline);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_composition_matrix);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_fresh_completion);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_autonomous_equation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_series);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_hybrid);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_bounding_coordinates);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_physical_section);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_interval_composition_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_autonomous);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_equation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_symbolic);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_physical_section);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_composition_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_composition_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_affine_composition_matrix);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_prediction);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_local_prediction);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_self_bounding_symbolic);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_stationary_equation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_stationary_physical_section);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_equations);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_classical);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_original_affine_symbolic_timed);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_picard);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_graded_picard);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_symbolic_timed_exponential);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_affine_timed_equations);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_equation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_correlated_composition_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_producer_correlated_composition_matrix);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_exponential_compression_configurations);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_classical);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_picard);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_graded_picard);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_posterior);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential_compression);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_posterior_native_stages);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_exponential_native_stages);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_posterior_kernel);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inherited_geometry);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_inconclusive_preparation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_carried_argument_observation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_additive_structural_coordinates);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_additive_coordinates);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_carried_argument_range);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_conditioning_range);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_mp_state_parameter_range);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_additive_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_additive_budget);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_retained_proposals);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_induction);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_graded_picard_stabilisation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_picard_induction);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_supplied_flow_tube);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_observation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_propagation_precision);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_trial_feedback_restart);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_transaction_precision);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_precision_before_generation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_numerical_producer_erasure);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_common_partition_continuation_matrix);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_partition_native_scores);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_shared_picard_native_selection);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_order_tolerance);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_common_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_classical_series_public_continuation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_series_fresh_partition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_fresh_partition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_fresh_partition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_fresh_partition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_series_public_continuation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_original_affine_series_and_residual_coefficients);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_graded_gronwall_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_posterior_taylor_native);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_posterior_fresh_partition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_exponential_series_native);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_elapsed_last_exact_clock);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_self_bounding_series_public_continuation);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_prepared_symbolic_producer);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_native_producer_retuning);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_prepared_retry);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_picard_coordinated_composition);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_picard);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_dispatch);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_coordinated_affine_dispatch);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_dispatch);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_prescribed_tube);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_interval_conditioning);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_symbolic_conditioning);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_coordinated_conditioning);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_conditioning);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_symbolic_conditioning);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_public_affine_physical_sections);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_explicit_affine_bounder);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_native_materialized_bounds);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_typed_mp_covering_errors);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_scoped_output_compression);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_scoped_output_compression);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_fresh_reconstruction);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_affine_conditioning_and_sections);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_compressed_interval_maps);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_compressed_symbolic_maps);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_mp_optional_compression_transaction);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_compression_fallback);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_symbolic_compression_fallback);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_prepared_composition_recovery);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_native_error_proof_status);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_budget_aware_certificate_selection);
-    ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, test_failure_contract);
-    return Ariadne::Testing::run_logging_suite(ariadne_test_suite, argc, argv);
+    // Each CTest invocation registers a complete one-case suite, rather
+    // than treating a filtered (partial) Testing run as a full success.
+    std::string selected;
+    std::vector<const char*> arguments{argv[0]};
+    int first = 1;
+    if (argc > 1 && std::string_view(argv[1]) == "--case") {
+        if (argc < 3 || std::string_view(argv[2]).empty()) {
+            std::cerr << "--case requires an exact native parameter test name\n";
+            return 2;
+        }
+        selected = argv[2];
+        first = 3;
+    }
+    for (int i = first; i < argc; ++i) arguments.push_back(argv[i]);
+
+    const std::string name = selected.empty() ? "test_native_parameter_step"
+        : "test_native_parameter_step." + selected;
+    ARIADNE_TESTING_SUITE(name);
+    std::size_t registered = 0u;
+#define NATIVE_PARAMETER_CASE(method)                                      \
+    if (selected.empty() || selected == #method) {                                \
+        ARIADNE_TESTING_ADD_TEST(TestNativeParameterStep, method);    \
+        ++registered;                                                            \
+    }
+#include "native_parameter_step_cases.inc"
+#undef NATIVE_PARAMETER_CASE
+    if (registered == 0u) {
+        std::cerr << "Unknown native parameter test case: " << selected << '\n';
+        return 2;
+    }
+    return Ariadne::Testing::run_logging_suite(ariadne_test_suite,
+        static_cast<int>(arguments.size()), arguments.data());
 }
