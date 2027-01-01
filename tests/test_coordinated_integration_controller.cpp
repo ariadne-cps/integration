@@ -777,12 +777,17 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const FloatMP limit(0.0078125_x, precision);
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
         const StepSizeType cap(0.03125_x);
-        const Sweeper<FloatMP> sweeper = TrivialSweeper<FloatMP>(precision);
+        const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
+            precision, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, precision));
         const ValidatedVectorMultivariateFunctionPatch mapping(Patch::identity(chart, sweeper));
         const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
         GradedTaylorPicardIntegrator baseline{StepMaximumError(0.0078125), Order(4u)};
         GradedTaylorPicardIntegrator measured{StepMaximumError(0.0078125), Order(4u)};
+        // This profile regression needs only a bounded graded step, not
+        // the historical unlimited refinement of contracting MP radii.
+        baseline.set_maximum_error_refinement_iterations(2u);
+        measured.set_maximum_error_refinement_iterations(2u);
         baseline.set_native_mp_sweeper(sweeper);
         measured.set_native_mp_sweeper(sweeper);
         const ValidatedIntegrationRequest request(field, mapping, suggest(cap));
