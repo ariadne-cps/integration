@@ -828,64 +828,70 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     }
 
     //! \brief Exercise actual CVDP/ROBE25 physical fixtures without running a performance benchmark.
-    void test_application_carried_paths() {
+    void check_application_carried_path(const std::string& selected_problem, bool symbolic,
+                                        const std::string& selected_path) {
+        SizeType matched_problems = 0u;
         const auto check_problem = [&](const std::string& problem, const IntegratorBase& prototype,
                                        const ValidatedVectorMultivariateFunction& field,
                                        const ValidatedVectorMultivariateFunctionPatch& mapping,
                                        double tolerance, const StepSizeType& cap, bool conserve_mass) {
+            if (problem != selected_problem) return;
+            ++matched_problems;
             const auto chart = mapping.domain();
             const auto accuracy = ApplicationBenchmark::carried_local_accuracy(tolerance);
-            for (bool symbolic : {false, true}) {
-                auto trials = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "paired", symbolic, 32u);
-                ARIADNE_TESTING_REQUIRE(trials.size() == 2u);
-                for (const auto& trial : trials) {
-                    IntegrationDetail::CoordinatedAccuracyController controller(accuracy);
-                    const auto check = [&](const ValidatedIntegrationStep& step) {
-                        const auto radius = ApplicationBenchmark::certified_carried_local_error(controller, mapping.result_size());
-                        ARIADNE_TESTING_PROVE(radius <= accuracy.local->maximum_error);
-                        Ariadne::Benchmarking::require_implementation_path(step, trial.name == "common");
-                        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
-                        ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().result_size(), mapping.result_size());
-                        ARIADNE_TESTING_EXPECT_EQUAL(step.has_symbolic_continuation(), symbolic);
-                        ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), false);
-                        ARIADNE_TESTING_REQUIRE(!step.reach_models().empty());
-                        ARIADNE_TESTING_REQUIRE(step.reach_time_index().has_value());
-                        ARIADNE_TESTING_EXPECT_EQUAL(*step.reach_time_index(), chart.dimension());
-                        ARIADNE_TESTING_PROVE(step.time_step().get_d() > 0.0);
-                        ARIADNE_TESTING_PROVE(step.time_step().get_d() <= cap.get_d());
-                        const auto range = cast_exact_box(UpperBoxType(step.evolve_model().range()));
-                        ARIADNE_TESTING_PROVE(!range.is_empty());
-                        ARIADNE_TESTING_PROVE(range.is_bounded());
-                        for (const auto& reach : step.reach_models()) {
-                            const auto domain = reach.domain();
-                            ARIADNE_TESTING_EXPECT_EQUAL(domain, product(chart, domain[chart.dimension()]));
-                            const auto reach_range = cast_exact_box(UpperBoxType(reach.range()));
-                            ARIADNE_TESTING_PROVE(!reach_range.is_empty());
-                            ARIADNE_TESTING_PROVE(reach_range.is_bounded());
-                        }
-                        if (conserve_mass) {
-                            const auto values = step.evolve_model()(Vector<X>(mapping.argument_size(), X(0u, dp)));
-                            const auto mass = values[0u] + values[1u] + values[2u];
-                            ARIADNE_TESTING_PROVE(refines(X(1u, dp), mass));
-                        }
-                    };
-                    const auto advance = [&](const ValidatedIntegrationRequest& request, unsigned step_index) {
-                        try {
-                            return controller.step(*trial.solver, request);
-                        } catch (const std::exception& failure) {
-                            throw std::runtime_error(problem + "/" + trial.name +
-                                (symbolic ? "/symbolic" : "/interval") + "/step-" +
-                                std::to_string(step_index) + ": " + failure.what());
-                        }
-                    };
-                    const auto first = advance(ValidatedIntegrationRequest(field, mapping, suggest(cap)), 1u);
-                    check(first);
-                    const auto second = advance(ValidatedIntegrationRequest(field, first, suggest(cap)), 2u);
-                    check(second);
-                    ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
-                    ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
-                }
+            auto trials = Ariadne::Benchmarking::make_ordinary_carried_path_trials(prototype, "paired", symbolic, 32u);
+            ARIADNE_TESTING_REQUIRE(trials.size() == 2u);
+            SizeType matched_paths = 0u;
+            for (const auto& trial : trials) {
+                if (trial.name != selected_path) continue;
+                ++matched_paths;
+                IntegrationDetail::CoordinatedAccuracyController controller(accuracy);
+                const auto check = [&](const ValidatedIntegrationStep& step) {
+                    const auto radius = ApplicationBenchmark::certified_carried_local_error(controller, mapping.result_size());
+                    ARIADNE_TESTING_PROVE(radius <= accuracy.local->maximum_error);
+                    Ariadne::Benchmarking::require_implementation_path(step, trial.name == "common");
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().domain(), chart);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.evolve_model().result_size(), mapping.result_size());
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_symbolic_continuation(), symbolic);
+                    ARIADNE_TESTING_EXPECT_EQUAL(step.has_affine_continuation(), false);
+                    ARIADNE_TESTING_REQUIRE(!step.reach_models().empty());
+                    ARIADNE_TESTING_REQUIRE(step.reach_time_index().has_value());
+                    ARIADNE_TESTING_EXPECT_EQUAL(*step.reach_time_index(), chart.dimension());
+                    ARIADNE_TESTING_PROVE(step.time_step().get_d() > 0.0);
+                    ARIADNE_TESTING_PROVE(step.time_step().get_d() <= cap.get_d());
+                    const auto range = cast_exact_box(UpperBoxType(step.evolve_model().range()));
+                    ARIADNE_TESTING_PROVE(!range.is_empty());
+                    ARIADNE_TESTING_PROVE(range.is_bounded());
+                    for (const auto& reach : step.reach_models()) {
+                        const auto domain = reach.domain();
+                        ARIADNE_TESTING_EXPECT_EQUAL(domain, product(chart, domain[chart.dimension()]));
+                        const auto reach_range = cast_exact_box(UpperBoxType(reach.range()));
+                        ARIADNE_TESTING_PROVE(!reach_range.is_empty());
+                        ARIADNE_TESTING_PROVE(reach_range.is_bounded());
+                    }
+                    if (conserve_mass) {
+                        const auto values = step.evolve_model()(Vector<X>(mapping.argument_size(), X(0u, dp)));
+                        const auto mass = values[0u] + values[1u] + values[2u];
+                        ARIADNE_TESTING_PROVE(refines(X(1u, dp), mass));
+                    }
+                };
+                const auto advance = [&](const ValidatedIntegrationRequest& request, unsigned step_index) {
+                    try {
+                        return controller.step(*trial.solver, request);
+                    } catch (const std::exception& failure) {
+                        throw std::runtime_error(problem + "/" + trial.name +
+                            (symbolic ? "/symbolic" : "/interval") + "/step-" +
+                            std::to_string(step_index) + ": " + failure.what());
+                    }
+                };
+                const auto first = advance(ValidatedIntegrationRequest(field, mapping, suggest(cap)), 1u);
+                check(first);
+                const auto second = advance(ValidatedIntegrationRequest(field, first, suggest(cap)), 2u);
+                check(second);
+                ARIADNE_TESTING_EXPECT_EQUAL(second.initial_time().get_d(), first.final_time().get_d());
+                ARIADNE_TESTING_PROVE(second.final_time().get_d() > first.final_time().get_d());
             }
+            ARIADNE_TESTING_EXPECT_EQUAL(matched_paths, 1u);
         };
         const GradedTaylorSeriesIntegrator cvdp_solver{StepMaximumError(1e-7)};
         check_problem("CVDP/graded-series", cvdp_solver, ApplicationBenchmark::coupled_van_der_pol(),
@@ -934,6 +940,183 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
                       1e-10, robe_cap, true);
         check_problem("ROBE25-1/exponential-interp", exponential_interpolated, robe_field, robe_mapping,
                       1e-10, robe_cap, true);
+        ARIADNE_TESTING_EXPECT_EQUAL(matched_problems, 1u);
+    }
+
+    void test_application_cvdp_graded_series_interval_legacy() {
+        check_application_carried_path("CVDP/graded-series", false, "legacy");
+    }
+
+    void test_application_cvdp_graded_series_interval_common() {
+        check_application_carried_path("CVDP/graded-series", false, "common");
+    }
+
+    void test_application_cvdp_graded_series_symbolic_legacy() {
+        check_application_carried_path("CVDP/graded-series", true, "legacy");
+    }
+
+    void test_application_cvdp_graded_series_symbolic_common() {
+        check_application_carried_path("CVDP/graded-series", true, "common");
+    }
+
+    void test_application_robe25_1_graded_series_interval_legacy() {
+        check_application_carried_path("ROBE25-1/graded-series", false, "legacy");
+    }
+
+    void test_application_robe25_1_graded_series_interval_common() {
+        check_application_carried_path("ROBE25-1/graded-series", false, "common");
+    }
+
+    void test_application_robe25_1_graded_series_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/graded-series", true, "legacy");
+    }
+
+    void test_application_robe25_1_graded_series_symbolic_common() {
+        check_application_carried_path("ROBE25-1/graded-series", true, "common");
+    }
+
+    void test_application_robe25_2_graded_series_interval_legacy() {
+        check_application_carried_path("ROBE25-2/graded-series", false, "legacy");
+    }
+
+    void test_application_robe25_2_graded_series_interval_common() {
+        check_application_carried_path("ROBE25-2/graded-series", false, "common");
+    }
+
+    void test_application_robe25_2_graded_series_symbolic_legacy() {
+        check_application_carried_path("ROBE25-2/graded-series", true, "legacy");
+    }
+
+    void test_application_robe25_2_graded_series_symbolic_common() {
+        check_application_carried_path("ROBE25-2/graded-series", true, "common");
+    }
+
+    void test_application_robe25_3_graded_series_interval_legacy() {
+        check_application_carried_path("ROBE25-3/graded-series", false, "legacy");
+    }
+
+    void test_application_robe25_3_graded_series_interval_common() {
+        check_application_carried_path("ROBE25-3/graded-series", false, "common");
+    }
+
+    void test_application_robe25_3_graded_series_symbolic_legacy() {
+        check_application_carried_path("ROBE25-3/graded-series", true, "legacy");
+    }
+
+    void test_application_robe25_3_graded_series_symbolic_common() {
+        check_application_carried_path("ROBE25-3/graded-series", true, "common");
+    }
+
+    void test_application_robe25_1_taylor_picard_interval_legacy() {
+        check_application_carried_path("ROBE25-1/taylor-picard", false, "legacy");
+    }
+
+    void test_application_robe25_1_taylor_picard_interval_common() {
+        check_application_carried_path("ROBE25-1/taylor-picard", false, "common");
+    }
+
+    void test_application_robe25_1_taylor_picard_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/taylor-picard", true, "legacy");
+    }
+
+    void test_application_robe25_1_taylor_picard_symbolic_common() {
+        check_application_carried_path("ROBE25-1/taylor-picard", true, "common");
+    }
+
+    void test_application_robe25_1_taylor_series_interval_legacy() {
+        check_application_carried_path("ROBE25-1/taylor-series", false, "legacy");
+    }
+
+    void test_application_robe25_1_taylor_series_interval_common() {
+        check_application_carried_path("ROBE25-1/taylor-series", false, "common");
+    }
+
+    void test_application_robe25_1_taylor_series_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/taylor-series", true, "legacy");
+    }
+
+    void test_application_robe25_1_taylor_series_symbolic_common() {
+        check_application_carried_path("ROBE25-1/taylor-series", true, "common");
+    }
+
+    void test_application_robe25_1_taylor_series_bounder_interval_legacy() {
+        check_application_carried_path("ROBE25-1/taylor-series-bounder", false, "legacy");
+    }
+
+    void test_application_robe25_1_taylor_series_bounder_interval_common() {
+        check_application_carried_path("ROBE25-1/taylor-series-bounder", false, "common");
+    }
+
+    void test_application_robe25_1_taylor_series_bounder_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/taylor-series-bounder", true, "legacy");
+    }
+
+    void test_application_robe25_1_taylor_series_bounder_symbolic_common() {
+        check_application_carried_path("ROBE25-1/taylor-series-bounder", true, "common");
+    }
+
+    void test_application_robe25_1_graded_picard_interval_legacy() {
+        check_application_carried_path("ROBE25-1/graded-picard", false, "legacy");
+    }
+
+    void test_application_robe25_1_graded_picard_interval_common() {
+        check_application_carried_path("ROBE25-1/graded-picard", false, "common");
+    }
+
+    void test_application_robe25_1_graded_picard_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/graded-picard", true, "legacy");
+    }
+
+    void test_application_robe25_1_graded_picard_symbolic_common() {
+        check_application_carried_path("ROBE25-1/graded-picard", true, "common");
+    }
+
+    void test_application_robe25_1_posterior_taylor_interval_legacy() {
+        check_application_carried_path("ROBE25-1/posterior-taylor", false, "legacy");
+    }
+
+    void test_application_robe25_1_posterior_taylor_interval_common() {
+        check_application_carried_path("ROBE25-1/posterior-taylor", false, "common");
+    }
+
+    void test_application_robe25_1_posterior_taylor_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/posterior-taylor", true, "legacy");
+    }
+
+    void test_application_robe25_1_posterior_taylor_symbolic_common() {
+        check_application_carried_path("ROBE25-1/posterior-taylor", true, "common");
+    }
+
+    void test_application_robe25_1_exponential_graded_interval_legacy() {
+        check_application_carried_path("ROBE25-1/exponential-graded", false, "legacy");
+    }
+
+    void test_application_robe25_1_exponential_graded_interval_common() {
+        check_application_carried_path("ROBE25-1/exponential-graded", false, "common");
+    }
+
+    void test_application_robe25_1_exponential_graded_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/exponential-graded", true, "legacy");
+    }
+
+    void test_application_robe25_1_exponential_graded_symbolic_common() {
+        check_application_carried_path("ROBE25-1/exponential-graded", true, "common");
+    }
+
+    void test_application_robe25_1_exponential_interp_interval_legacy() {
+        check_application_carried_path("ROBE25-1/exponential-interp", false, "legacy");
+    }
+
+    void test_application_robe25_1_exponential_interp_interval_common() {
+        check_application_carried_path("ROBE25-1/exponential-interp", false, "common");
+    }
+
+    void test_application_robe25_1_exponential_interp_symbolic_legacy() {
+        check_application_carried_path("ROBE25-1/exponential-interp", true, "legacy");
+    }
+
+    void test_application_robe25_1_exponential_interp_symbolic_common() {
+        check_application_carried_path("ROBE25-1/exponential-interp", true, "common");
     }
 
     //! \brief Exercise correlated reconditioning across all seven production equation methods.
