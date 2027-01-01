@@ -19,6 +19,7 @@ set(UNIT_TESTS
     test_step_orchestration
     test_composition_accuracy
     test_partition_continuation
+    test_conditioned_continuation
     test_affine_exponential_step
     test_exponential_series_integrator
     test_posterior_correction
@@ -60,6 +61,9 @@ set(test_composition_accuracy_case_label composition-accuracy)
 set(test_partition_continuation_case_macro PARTITION_CONTINUATION_CASE)
 set(test_partition_continuation_case_manifest partition_continuation_cases.inc)
 set(test_partition_continuation_case_label partition-continuation)
+set(test_conditioned_continuation_case_macro CONDITIONED_CONTINUATION_CASE)
+set(test_conditioned_continuation_case_manifest conditioned_continuation_cases.inc)
+set(test_conditioned_continuation_case_label conditioned-continuation)
 
 foreach(TEST ${UNIT_TESTS})
     add_executable(${TEST} ${TEST}.cpp)
