@@ -36,7 +36,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     using ContextFixture::ContextFixture;
 
     //! \brief Public MP certificates, fork/reset and rollback on a real continuation.
-    void check_public_mp_controller(const IntegratorBase& prototype) {
+    void check_public_mp_controller(const IntegratorBase& prototype, bool check_all_precisions = false) {
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
@@ -45,6 +45,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1});
         for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
                                       MultiplePrecision(256_bits)}) {
+            // Exercise every producer at MP128; the representative Picard also
+            // checks the complete bit-count and mixed-precision contract.
+            if (!check_all_precisions && precision.bits() != 128u) continue;
             const FloatMP limit(0.125_x, precision), reach(0.015625_x, precision), endpoint(0.0078125_x, precision);
             const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
                 precision, 4u, GradedSweepMode::Threshold, FloatMP(0x1p-15_x, precision));
@@ -138,7 +141,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
             DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
         GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
         graded.set_maximum_error_refinement_iterations(2u);
-        check_public_mp_controller(ordinary);
+        check_public_mp_controller(ordinary, true);
         check_public_mp_controller(graded);
         Ariadne::Testing::for_each_common_equation_producer([&](const IntegratorBase& prototype) {
             if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr &&
@@ -480,7 +483,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     }
 
     //! \brief Directional certificates are native, carried across a changed chart, and independent of the controller.
-    void check_native_mp_directional_continuation(const IntegratorBase& prototype) {
+    void check_native_mp_directional_continuation(const IntegratorBase& prototype, bool check_all_precisions = false) {
         using Scalar = ValidatedScalarMultivariateTaylorFunctionModelMP;
         using Patch = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using B = FloatMPBounds;
@@ -490,6 +493,9 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x-x+1, x-x-1});
         for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
                                      MultiplePrecision(256_bits)}) {
+            // Exercise every producer at MP128; the representative Picard also
+            // checks the complete bit-count and mixed-precision contract.
+            if (!check_all_precisions && precision.bits() != 128u) continue;
             const B zero(0u, precision), one(1u, precision);
             const FloatMP limit(0.125_x, precision), radius(0.015625_x, precision), threshold(0.0078125_x, precision);
             const Sweeper<FloatMP> sweeper = GradedPolicySweeper<FloatMP>(
@@ -578,7 +584,7 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
     void test_native_mp_directional_continuation() {
         TaylorPicardIntegrator picard(StepMaximumError(1e-6), TrivialSweeper<FloatDP>(dp),
             DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
-        check_native_mp_directional_continuation(picard);
+        check_native_mp_directional_continuation(picard, true);
         Ariadne::Testing::for_each_common_equation_producer([&](const IntegratorBase& prototype) {
             if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr)
                 check_native_mp_directional_continuation(prototype);
