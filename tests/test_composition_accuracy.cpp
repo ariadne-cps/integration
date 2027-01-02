@@ -586,9 +586,9 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
     void test_common_horner_temporal_retry() {
         for_each_common_equation_producer([&](const IntegratorBase& prototype) {
             check_common_horner_temporal_retry(prototype, FloatDP(0.125_x, dp));
-            for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
-                                         MultiplePrecision(256_bits)})
-                check_common_horner_temporal_retry(prototype, FloatMP(0.125_x, precision));
+            // Functional policy coverage uses one representative MP precision.
+            // Bit-sensitive arithmetic and mixed-precision rejection have separate regressions.
+            check_common_horner_temporal_retry(prototype, FloatMP(0.125_x, MultiplePrecision(128_bits)));
         });
     }
 
