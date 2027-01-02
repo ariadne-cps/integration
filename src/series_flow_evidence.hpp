@@ -354,6 +354,15 @@ struct TypedSelfBoundingSeriesCandidate {
     ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar> proposal;
     ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar> point;
 
+    // Conditional data from the exact full proposal range used to select
+    // the point. Neither the range nor its jet certifies existence.
+    // Reuse only on the full interpolation initial box of this candidate.
+    struct FullProposalEvidence {
+        typename ValidatedVectorMultivariateTaylorFunctionModel<NativeScalar>::RangeType range;
+        TypedSeriesDerivatives<NativeScalar> derivatives;
+    };
+    std::optional<FullProposalEvidence> full_proposal_evidence = std::nullopt;
+
     const StepSizeType& time_step() const { return duration; }
     const ValidatedVectorMultivariateFunctionPatch& splitting_map() const { return mapping; }
 };

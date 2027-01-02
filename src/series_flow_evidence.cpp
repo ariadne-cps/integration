@@ -1566,16 +1566,23 @@ IntegrationDetail::TypedSelfBoundingSeriesCandidate<NativeScalar> prepare_native
     }
     auto centre = native_classical_series_centre<NativeScalar>(field, chart, truncation_degree, precision);
     auto proposal = native_self_bounding_proposal<NativeScalar>(chart, centre, sweeper);
-    const RangeBox proposed_range(proposal.range());
+    RangeBox proposed_range(proposal.range());
     // The widened centre-series range is conditional proposal data only.
     // In particular a finite range is not by itself a solution certificate.
-    const auto ranges = finite_series_range<NativeScalar>(proposed_range, precision)
+    const bool finite_range = finite_series_range<NativeScalar>(proposed_range, precision);
+    auto ranges = finite_range
         ? native_classical_series_ranges<NativeScalar>(field, chart,
             self_bounding_jet_range<NativeScalar>(proposed_range), truncation_degree, precision)
         : centre;
     auto point = IntegrationDetail::series_point_reference(make_taylor_function_model(
         series_reference_domain(chart), centre, ranges, sweeper));
-    return {duration, field, mapping, chart, truncation_degree, std::move(centre), std::move(proposal), std::move(point)};
+    using Candidate = IntegrationDetail::TypedSelfBoundingSeriesCandidate<NativeScalar>;
+    std::optional<typename Candidate::FullProposalEvidence> full_evidence;
+    if (finite_range)
+        full_evidence.emplace(typename Candidate::FullProposalEvidence{
+            std::move(proposed_range), std::move(ranges)});
+    return {duration, field, mapping, chart, truncation_degree, std::move(centre),
+        std::move(proposal), std::move(point), std::move(full_evidence)};
 }
 
 //! \brief One conditional Taylor remainder and self-inclusion proof at either precision.
@@ -1608,9 +1615,11 @@ certify_native_self_bounding_series(
     const IntegrationDetail::SeriesFlowChart observed_chart{interpolation, chart.time, chart.parameters};
     const auto proposal_domain = IntegrationDetail::self_bounding_series_proposal_domain(observed_chart);
     if (!definitely(subset(proposal_domain, candidate.proposal.domain()))) return std::nullopt;
-    const RangeBox bound(definitely(interpolation == chart.initial)
-        ? candidate.proposal.range()
-        : candidate.proposal.range(proposal_domain, BoundingMethod::Bernstein, 0u));
+    const bool full_interpolation = definitely(interpolation == chart.initial);
+    const bool reuse = full_interpolation && candidate.full_proposal_evidence.has_value();
+    const RangeBox bound(reuse ? candidate.full_proposal_evidence->range
+        : (full_interpolation ? candidate.proposal.range()
+            : candidate.proposal.range(proposal_domain, BoundingMethod::Bernstein, 0u)));
     if (!finite_series_range<NativeScalar>(bound, precision)) return std::nullopt;
     const auto interpolation_states = series_chart_intervals<NativeScalar>(interpolation, precision);
     const auto bound_values = cast_singleton(bound);
@@ -1620,9 +1629,17 @@ certify_native_self_bounding_series(
     // Retain full reference parameter/time evidence in the interpolation
     // theorem. Narrowing the correlated parameters is only for the leaf error.
     auto jet_bound = self_bounding_jet_range<NativeScalar>(bound);
-    const auto ranges = native_classical_series_ranges<NativeScalar>(candidate.field, chart,
-        jet_bound, candidate.degree, precision);
-    const auto coefficients = native_classical_series_coefficients<NativeScalar>(chart, candidate.centre, ranges);
+    const auto coefficients = [&]() {
+        // The generation jet used exactly this range, field, degree,
+        // time and full parameter chart. It is still conditional evidence:
+        // the self-inclusion and hard-bound checks below remain mandatory.
+        if (reuse)
+            return native_classical_series_coefficients<NativeScalar>(
+                chart, candidate.centre, candidate.full_proposal_evidence->derivatives);
+        const auto ranges = native_classical_series_ranges<NativeScalar>(candidate.field, chart,
+            jet_bound, candidate.degree, precision);
+        return native_classical_series_coefficients<NativeScalar>(chart, candidate.centre, ranges);
+    }();
     const auto interpolation_tube = product(interpolation, chart.time, chart.parameters);
     const auto inclusion_radii = native_series_polynomial_error<NativeScalar>(candidate.point, coefficients,
         series_chart_intervals<NativeScalar>(interpolation_tube, precision));

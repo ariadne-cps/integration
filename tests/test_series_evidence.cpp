@@ -785,6 +785,62 @@ class TestSeriesEvidence : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Native self-inclusion on timed and parameter-dependent charts.
+    //! \brief Retained conditional full-range jets must reproduce fresh proof arithmetic.
+    void test_self_bounding_series_retained_range_jet() {
+        using namespace Ariadne::IntegrationDetail;
+        const auto check = [&]<class Raw>(typename Raw::PrecisionType precision) {
+            using Model = ValidatedVectorMultivariateTaylorFunctionModel<Raw>;
+            using RangeBox = typename Model::RangeType;
+            const ExactBoxType initial{{0.125_x, 0.25_x}};
+            const StepSizeType h(0.03125_x);
+            const SeriesFlowChart chart{initial, ExactIntervalType(0u, h), ExactBoxType(0u)};
+            const auto x = EffectiveScalarMultivariateFunction::coordinate(1u, 0u);
+            const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{x});
+            const Sweeper<Raw> sweeper = TrivialSweeper<Raw>(precision);
+            const ValidatedVectorMultivariateFunctionPatch mapping(Model::identity(initial, sweeper));
+            const auto candidate = prepare_self_bounding_series_candidate(field, mapping, chart, 4u, sweeper);
+            ARIADNE_TESTING_REQUIRE(candidate.full_proposal_evidence.has_value());
+            auto fresh = candidate;
+            fresh.full_proposal_evidence.reset();
+            const auto evaluate = [&](const auto& proposal, const ExactBoxType& observed) {
+                if constexpr (std::is_same_v<Raw, FloatDP>)
+                    return evaluate_self_bounding_series_leaf(proposal,
+                        CarriedStateObservation{observed, observed}, nullptr);
+                else
+                    return evaluate_self_bounding_series_leaf(proposal,
+                        RangeBox(UpperBoxType(observed), precision),
+                        RangeBox(UpperBoxType(chart.parameters), precision));
+            };
+            const auto bounds = [](const auto& proof) {
+                if constexpr (std::is_same_v<Raw, FloatDP>)
+                    return cast_singleton(proof.interpolation_bound);
+                else
+                    return proof.interpolation_bound;
+            };
+            const auto halves = initial.split(0u);
+            for (const auto& observed : {initial, halves.first, halves.second}) {
+                const auto retained = evaluate(candidate, observed);
+                const auto recomputed = evaluate(fresh, observed);
+                ARIADNE_TESTING_REQUIRE(retained.has_value() && recomputed.has_value());
+                ARIADNE_TESTING_REQUIRE(retained->radii.size() == 1u && recomputed->radii.size() == 1u);
+                ARIADNE_TESTING_EXPECT_EQUAL(retained->radii[0u].precision(), precision);
+                ARIADNE_TESTING_PROVE(retained->radii[0u] == recomputed->radii[0u]);
+                const auto a = bounds(*retained), b = bounds(*recomputed);
+                ARIADNE_TESTING_PROVE(a[0u].lower_raw() == b[0u].lower_raw());
+                ARIADNE_TESTING_PROVE(a[0u].upper_raw() == b[0u].upper_raw());
+                auto point = candidate.point;
+                point.model(0u).set_error(Error<Raw>(retained->radii[0u]));
+                using B = Bounds<Raw>;
+                const B sample(Dyadic(observed[0u].midpoint()), precision);
+                const B elapsed(Dyadic(h), precision);
+                ARIADNE_TESTING_PROVE(refines(sample * exp(elapsed),
+                    point(Vector<B>{sample, elapsed})[0u]));
+            }
+        };
+        check.template operator()<FloatDP>(dp);
+        check.template operator()<FloatMP>(MultiplePrecision(128_bits));
+    }
+
     void test_self_bounding_series_extended_chart() {
         using namespace IntegrationDetail;
         const ExactBoxType states{{-0.125_x, 0.125_x}};
