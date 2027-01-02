@@ -12,6 +12,8 @@ set(UNIT_TESTS
     test_validated_step_integrator
     test_symbolic_flow_step
     test_coordinated_integration_controller
+    test_carried_path_diagnostics
+    test_application_continuation
     test_parameter_partition
     test_numerical_bounding
     test_posterior_exponential_evidence
@@ -47,6 +49,12 @@ endif()
 set(test_coordinated_integration_controller_case_macro COORDINATED_CONTROLLER_CASE)
 set(test_coordinated_integration_controller_case_manifest coordinated_integration_controller_cases.inc)
 set(test_coordinated_integration_controller_case_label coordinated-controller)
+set(test_carried_path_diagnostics_case_macro CARRIED_PATH_DIAGNOSTICS_CASE)
+set(test_carried_path_diagnostics_case_manifest carried_path_diagnostics_cases.inc)
+set(test_carried_path_diagnostics_case_label carried-path-diagnostics)
+set(test_application_continuation_case_macro APPLICATION_CONTINUATION_CASE)
+set(test_application_continuation_case_manifest application_continuation_cases.inc)
+set(test_application_continuation_case_label application-continuation)
 set(test_numerical_bounding_case_macro NUMERICAL_BOUNDING_CASE)
 set(test_numerical_bounding_case_manifest numerical_bounding_cases.inc)
 set(test_numerical_bounding_case_label numerical-bounding)
