@@ -1887,8 +1887,8 @@ class TestPicardEvidence : public Ariadne::Testing::ContextFixture {
 } // namespace
 
 int main(int argc, char** argv) {
-    // Each CTest invocation registers a complete one-case suite, rather
-    // than treating a filtered (partial) Testing run as a full success.
+    // Default CTest execution registers the entire suite; --case selects
+    // one exact named regression for local diagnosis.
     std::string selected;
     std::vector<const char*> arguments{argv[0]};
     int first = 1;
