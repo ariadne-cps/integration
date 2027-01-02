@@ -1542,34 +1542,39 @@ class TestCoordinatedIntegrationController : public Ariadne::Testing::ContextFix
 } // namespace
 
 int main(int argc, char** argv) {
-    // Default CTest execution registers the entire suite; --case selects
-    // one exact named regression for local diagnosis.
-    std::string selected;
+    // Default execution registers every case; CTest uses three coherent
+    // groups (equation control, reconditioning, inclusion) for isolation.
+    std::string selected_case, selected_group;
     std::vector<const char*> arguments{argv[0]};
     int first = 1;
-    if (argc > 1 && std::string_view(argv[1]) == "--case") {
+    if (argc > 1 && (std::string_view(argv[1]) == "--case" || std::string_view(argv[1]) == "--group")) {
+        const bool by_case = std::string_view(argv[1]) == "--case";
         if (argc < 3 || std::string_view(argv[2]).empty()) {
-            std::cerr << "--case requires an exact controller test name\n";
+            std::cerr << argv[1] << " requires an exact controller name\n";
             return 2;
         }
-        selected = argv[2];
+        if (by_case) selected_case = argv[2];
+        else selected_group = argv[2];
         first = 3;
     }
     for (int i = first; i < argc; ++i) arguments.push_back(argv[i]);
 
-    const std::string name = selected.empty() ? "test_coordinated_integration_controller"
-        : "test_coordinated_integration_controller." + selected;
+    std::string name = "test_coordinated_integration_controller";
+    if (!selected_case.empty()) name += "." + selected_case;
+    if (!selected_group.empty()) name += "." + selected_group;
     ARIADNE_TESTING_SUITE(name);
     std::size_t registered = 0u;
-#define COORDINATED_CONTROLLER_CASE(method)                                      \
-    if (selected.empty() || selected == #method) {                                \
-        ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, method);    \
-        ++registered;                                                            \
+#define COORDINATED_CONTROLLER_CASE(group, method)                            \
+    if ((selected_case.empty() || selected_case == #method) &&                   \
+        (selected_group.empty() || selected_group == #group)) {                  \
+        ARIADNE_TESTING_ADD_TEST(TestCoordinatedIntegrationController, method);           \
+        ++registered;                                                           \
     }
 #include "coordinated_integration_controller_cases.inc"
 #undef COORDINATED_CONTROLLER_CASE
     if (registered == 0u) {
-        std::cerr << "Unknown controller test case: " << selected << '\n';
+        std::cerr << "Unknown controller selection: "
+                  << selected_case << selected_group << '\n';
         return 2;
     }
     return Ariadne::Testing::run_logging_suite(ariadne_test_suite,
