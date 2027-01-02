@@ -83,7 +83,7 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
     using ContextFixture::ContextFixture;
 
     //! \brief Real mapped numerical producer with independent controlled branches.
-    void check_prepared_interval_composition_budget(const IntegratorBase& prototype, bool check_unsupported) {
+    void check_prepared_interval_composition_budget(const IntegratorBase& prototype) {
         using namespace IntegrationDetail;
         const ExactBoxType chart{{-0.125_x, 0.125_x}};
         // The carried map owns the Horner policy, independently of the
@@ -102,29 +102,6 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
             EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
         const StepSizeType h(0.03125_x);
         const auto request = ValidatedIntegrationRequest(field, mapping, suggest(h));
-
-        // Unsupported carried properties are an explicit contract error,
-        // not an accuracy rejection that may consume a numerical retry.
-        // Keep this case separate from the valid composition regression.
-        if (check_unsupported) {
-            auto unsupported = NativeParameterTestDPModel::identity(chart, sweeper);
-            unsupported.model(0u).set_error(NativeParameterTestDPModel::ErrorType(radius));
-            const ValidatedVectorMultivariateFunctionPatch unsupported_mapping(unsupported);
-            TaylorSeriesIntegrator unsupported_solver(StepMaximumError(0.01), sweeper,
-                DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-            NumericalProducerTestAccess::enable(unsupported_solver, 1u, ParameterPartitionPolicy::STATIC);
-            const CoordinatedAccuracyConfiguration unsupported_settings{
-                {std::nullopt, std::vector<FloatDP>{endpoint_budget}}, 1u, false, std::nullopt,
-                CoordinatedLocalAccuracyConfiguration{reach_budget, 1u, false, std::nullopt, false}};
-            CoordinatedAccuracyController unsupported_controller(unsupported_settings);
-            ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
-                unsupported_controller.step(unsupported_solver,
-                    ValidatedIntegrationRequest(field, unsupported_mapping, suggest(h))),
-                "Composition budget requires a carried sweeper supporting graded threshold trials");
-            ARIADNE_TESTING_PROVE(!unsupported_controller.last_attempt().accepted);
-            ARIADNE_TESTING_PROVE(unsupported_controller.last_attempt().rejected_steps.empty());
-            ARIADNE_TESTING_PROVE(!unsupported.properties().supports_graded_threshold_trials());
-        }
 
         for (const bool control_reach : {false, true}) {
             for (const bool control_endpoint : {false, true}) {
@@ -183,11 +160,35 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
         }
     }
 
-    void test_prepared_interval_composition_budget() {
+    void test_unsupported_interval_composition_budget() {
+        using namespace IntegrationDetail;
+        const ExactBoxType chart{{-0.125_x, 0.125_x}};
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
+        const FloatDP radius(0.03125_x, dp), reach_budget(0.0009765625_x, dp),
+                      endpoint_budget(0.00048828125_x, dp);
+        const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{
+            EffectiveScalarMultivariateFunction::constant(1u, Real(1))});
+        const StepSizeType h(0.03125_x);
+        // Unsupported carried properties are an explicit contract error,
+        // not an accuracy rejection that may consume a numerical retry.
+        // Keep this case separate from the valid composition regression.
+        auto unsupported = NativeParameterTestDPModel::identity(chart, sweeper);
+        unsupported.model(0u).set_error(NativeParameterTestDPModel::ErrorType(radius));
+        const ValidatedVectorMultivariateFunctionPatch unsupported_mapping(unsupported);
+        TaylorSeriesIntegrator unsupported_solver(StepMaximumError(0.01), sweeper,
             DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        check_prepared_interval_composition_budget(solver, true);
+        NumericalProducerTestAccess::enable(unsupported_solver, 1u, ParameterPartitionPolicy::STATIC);
+        const CoordinatedAccuracyConfiguration unsupported_settings{
+            {std::nullopt, std::vector<FloatDP>{endpoint_budget}}, 1u, false, std::nullopt,
+            CoordinatedLocalAccuracyConfiguration{reach_budget, 1u, false, std::nullopt, false}};
+        CoordinatedAccuracyController unsupported_controller(unsupported_settings);
+        ARIADNE_TESTING_EXPECT_THROWS_MESSAGE(std::invalid_argument,
+            unsupported_controller.step(unsupported_solver,
+                ValidatedIntegrationRequest(field, unsupported_mapping, suggest(h))),
+            "Composition budget requires a carried sweeper supporting graded threshold trials");
+        ARIADNE_TESTING_PROVE(!unsupported_controller.last_attempt().accepted);
+        ARIADNE_TESTING_PROVE(unsupported_controller.last_attempt().rejected_steps.empty());
+        ARIADNE_TESTING_PROVE(!unsupported.properties().supports_graded_threshold_trials());
     }
 
     //! \brief Box-only controlled steps prepare the original chart once,
@@ -685,7 +686,6 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
         const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
         const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
             DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        check_prepared_symbolic_composition_budget(solver, false);
         check_prepared_symbolic_composition_budget(solver, true);
         check_prepared_symbolic_composition_budget(solver, true, true);
     }
@@ -693,7 +693,7 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
     //! \brief Seven methods, two remainder policies and three target selections.
     void test_common_producer_composition_matrix() {
         for_each_common_equation_producer([&](const IntegratorBase& solver) {
-            check_prepared_interval_composition_budget(solver, false);
+            check_prepared_interval_composition_budget(solver);
             check_prepared_symbolic_composition_budget(solver, false);
         });
     }
@@ -793,13 +793,6 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
-    }
-
-    void test_prepared_affine_interval_composition_budget() {
-        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
-            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        check_prepared_affine_interval_composition_budget(solver);
     }
 
     //! \brief Physical symbolic budgets with and without stationary rows.
@@ -909,13 +902,6 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
                 }
             }
         }
-    }
-
-    void test_prepared_affine_symbolic_composition_budget() {
-        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
-            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        check_prepared_affine_symbolic_composition_budget(solver);
     }
 
     //! \brief All seven methods use the same physical composition certificates.
@@ -1048,13 +1034,6 @@ class TestCompositionAccuracy : public Ariadne::Testing::ContextFixture {
                 check(second, h);
             }
         }
-    }
-
-    void test_prepared_correlated_composition_budget() {
-        const Sweeper<FloatDP> sweeper = TrivialSweeper<FloatDP>(dp);
-        const TaylorSeriesIntegrator solver(StepMaximumError(0.01), sweeper,
-            DEFAULT_LIPSCHITZ_TOLERANCE, Order(4u));
-        check_prepared_correlated_composition_budget(solver);
     }
 
     //! \brief All seven methods use the identical correlated-chart contract.
