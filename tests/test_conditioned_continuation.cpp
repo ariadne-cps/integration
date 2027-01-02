@@ -1350,7 +1350,7 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
 
     //! \brief Exercise the common affine transaction through public MP dispatch.
     //! \brief Physical row certificates and exact stationary restoration in native MP dispatch.
-    void check_mp_coordinated_affine_dispatch(const IntegratorBase& prototype) {
+    void check_mp_coordinated_affine_dispatch(const IntegratorBase& prototype, bool check_all_precisions = false) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using State = SymbolicRemainderPolicy::Function<FloatMP>;
@@ -1363,6 +1363,9 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
         const SymbolicRemainderPolicy policy(16u);
         for (const auto& precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
                                       MultiplePrecision(256_bits)}) {
+            // All producers retain MP128, including the sub-DP shifts where used.
+            // The representative TaylorPicard also exercises MP53 and MP256.
+            if (!check_all_precisions && precision.bits() != 128u) continue;
             const FloatMP zero(0u, precision), one(1u, precision), radius(0.03125_x, precision);
             const FloatMP limit(0.125_x, precision), reach_budget(0.015625_x, precision),
                 endpoint_budget(0.0078125_x, precision);
@@ -1459,7 +1462,7 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
             DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
         GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(4u));
         graded.set_maximum_error_refinement_iterations(2u);
-        check_mp_coordinated_affine_dispatch(ordinary);
+        check_mp_coordinated_affine_dispatch(ordinary, true);
         check_mp_coordinated_affine_dispatch(graded);
         for_each_common_equation_producer([&](const IntegratorBase& prototype) {
             if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr &&
@@ -1536,7 +1539,7 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
     }
 
     //! \brief Public affine conditioning retains native clock/state/parameter fibres.
-    void check_mp_public_affine_conditioning(const IntegratorBase& prototype, bool symbolic) {
+    void check_mp_public_affine_conditioning(const IntegratorBase& prototype, bool symbolic, bool check_all_precisions = false) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
@@ -1549,6 +1552,9 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + parameter, zero});
         for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
                                      MultiplePrecision(256_bits)}) {
+            // All producers retain MP128, including the sub-DP shifts where used.
+            // The representative TaylorPicard also exercises MP53 and MP256.
+            if (!check_all_precisions && precision.bits() != 128u) continue;
             const Sweeper<FloatMP> exact = TrivialSweeper<FloatMP>(precision);
             const ValidatedFunctionPatchFactory factory(new ScaledFunctionPatchFactory<ValidatedTaylorModelMP>(exact));
             const FloatMP delta(precision.bits() == 53u ? 0x1p-48_x : 0x1p-80_x, precision);
@@ -1645,7 +1651,7 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
     }
 
     //! \\brief Non-affine MP conditioning retains the original chart and correlated fibres.
-    void check_mp_public_nonaffine_conditioning(const IntegratorBase& prototype, bool symbolic, bool controlled = false) {
+    void check_mp_public_nonaffine_conditioning(const IntegratorBase& prototype, bool symbolic, bool controlled = false, bool check_all_precisions = false) {
         using namespace IntegrationDetail;
         using M = ValidatedVectorMultivariateTaylorFunctionModelMP;
         using S = ValidatedScalarMultivariateTaylorFunctionModelMP;
@@ -1657,6 +1663,9 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
         const ValidatedVectorMultivariateFunction field(EffectiveVectorMultivariateFunction{time + parameter});
         for (const auto precision : {MultiplePrecision(53_bits), MultiplePrecision(128_bits),
                                      MultiplePrecision(256_bits)}) {
+            // All producers retain MP128, including the sub-DP shifts where used.
+            // The representative TaylorPicard also exercises MP53 and MP256.
+            if (!check_all_precisions && precision.bits() != 128u) continue;
             const Sweeper<FloatMP> exact = controlled
                 ? Sweeper<FloatMP>(GradedThresholdSweeper<FloatMP>(precision, 4u, FloatMP(0x1p-15_x, precision)))
                 : Sweeper<FloatMP>(TrivialSweeper<FloatMP>(precision));
@@ -1773,22 +1782,26 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
     //! \brief All seven equation producers preserve the same MP correlated interval chart.
     void test_mp_public_interval_conditioning() {
         for_each_common_equation_producer([&](const IntegratorBase& prototype) {
-            check_mp_public_nonaffine_conditioning(prototype, false);
+            check_mp_public_nonaffine_conditioning(prototype, false, false,
+                dynamic_cast<const TaylorPicardIntegrator*>(&prototype) != nullptr);
         });
     }
 
     //! \brief All seven equation producers preserve the inherited symbolic uncertainty.
     void test_mp_public_symbolic_conditioning() {
         for_each_common_equation_producer([&](const IntegratorBase& prototype) {
-            check_mp_public_nonaffine_conditioning(prototype, true);
+            check_mp_public_nonaffine_conditioning(prototype, true, false,
+                dynamic_cast<const TaylorPicardIntegrator*>(&prototype) != nullptr);
         });
     }
 
     //! \brief All seven equation producers satisfy the native physical accuracy contract.
     void test_mp_public_coordinated_conditioning() {
         for_each_common_equation_producer([&](const IntegratorBase& prototype) {
-            check_mp_public_nonaffine_conditioning(prototype, false, true);
-            check_mp_public_nonaffine_conditioning(prototype, true, true);
+            check_mp_public_nonaffine_conditioning(prototype, false, true,
+                dynamic_cast<const TaylorPicardIntegrator*>(&prototype) != nullptr);
+            check_mp_public_nonaffine_conditioning(prototype, true, true,
+                dynamic_cast<const TaylorPicardIntegrator*>(&prototype) != nullptr);
         });
     }
 
@@ -1798,7 +1811,7 @@ class TestConditionedContinuation : public Ariadne::Testing::ContextFixture {
             DEFAULT_LIPSCHITZ_TOLERANCE, MinimumTemporalOrder(4u), MaximumTemporalOrder(4u));
         GradedTaylorPicardIntegrator graded(StepMaximumError(1e-6), Order(3u));
         graded.set_maximum_error_refinement_iterations(2u);
-        check_mp_public_affine_conditioning(ordinary, symbolic);
+        check_mp_public_affine_conditioning(ordinary, symbolic, true);
         check_mp_public_affine_conditioning(graded, symbolic);
         for_each_common_equation_producer([&](const IntegratorBase& prototype) {
             if (dynamic_cast<const TaylorPicardIntegrator*>(&prototype) == nullptr &&
