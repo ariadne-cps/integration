@@ -354,7 +354,10 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
     const RangeBox& native_bound = *bound;
     if (candidate.updates.front().previous.precision() != precision)
         throw std::invalid_argument("Incompatible native Picard initial point precision");
-    const RangeBox initial_point(candidate.updates.front().previous.range(tube, BoundingMethod::Bernstein, 0u));
+    const RangeBox initial_point = [&]() {
+        AffineProfileTimer range_timer(AffineProfileStage::PicardPointRange);
+        return RangeBox(candidate.updates.front().previous.range(tube, BoundingMethod::Bernstein, 0u));
+    }();
     if (initial_point.dimension() != n)
         throw std::invalid_argument("Incompatible native Picard initial point dimension");
     std::vector<Raw> errors(n, zero);
@@ -363,8 +366,13 @@ std::optional<IntegrationDetail::TypedTaylorPicardLeafEvidence<Model>> evaluate_
         errors[i] = mag(native_bound[i] - initial_point[i]).raw();
         if (!is_finite(errors[i])) return std::nullopt;
     }
+    // Reuse only identical native differential arguments within this leaf.
+    // The first point range is already available from the initial radius.
+    std::optional<TypedPicardJacobianEvidence<Model>> retained_jacobian;
     for (const auto& update : candidate.updates) {
-        auto next = picard_propagate(candidate.field, update, tube, native_bound, H, errors, native_parameters);
+        auto next = picard_propagate(candidate.field, update, tube, native_bound, H, errors,
+            native_parameters, &retained_jacobian,
+            &update == &candidate.updates.front() ? &initial_point : nullptr);
         if (!next) return std::nullopt;
         errors = std::move(*next);
     }

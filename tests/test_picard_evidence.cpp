@@ -925,6 +925,43 @@ class TestPicardEvidence : public Ariadne::Testing::ContextFixture {
         ARIADNE_TESTING_EXPECT_EQUAL(kernel_profile.measurements[jacobian_stage].calls, 2u);
         ARIADNE_TESTING_EXPECT_EQUAL(kernel_profile.measurements[defect_range_stage].calls, 3u);
 
+        // Different retained points can induce the same represented state hull.
+        // Compare cached and fresh propagation, including a changed hull.
+        const typename Model::RangeType broad(UpperBoxType{{-2, 2}}, precision);
+        const typename Model::RangeType wider(UpperBoxType{{-3, 3}}, precision);
+        std::optional<TypedPicardJacobianEvidence<Model>> retained;
+        AffineStepProfile reuse_profile;
+        for (const auto& update : offset_evidence.updates) {
+            const typename Model::RangeType point_range(update.previous.range(
+                observation_tube, BoundingMethod::Bernstein, 0u));
+            const auto fresh = picard_propagate(field, update, observation_tube,
+                broad, duration, input_radii);
+            std::optional<std::vector<Raw>> reused;
+            {
+                ScopedAffineStepProfile scope(&reuse_profile);
+                reused = picard_propagate(field, update, observation_tube, broad,
+                    duration, input_radii, nullptr, &retained, &point_range);
+            }
+            ARIADNE_TESTING_REQUIRE(fresh.has_value() && reused.has_value());
+            ARIADNE_TESTING_PROVE((*fresh)[0u] == (*reused)[0u]);
+        }
+        ARIADNE_TESTING_EXPECT_EQUAL(reuse_profile.measurements[jacobian_stage].calls, 1u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reuse_profile.measurements[point_range_stage].calls, 0u);
+        const auto& last_update = offset_evidence.updates.back();
+        const auto fresh_wider = picard_propagate(field, last_update, observation_tube,
+            wider, duration, input_radii);
+        std::optional<std::vector<Raw>> reused_wider;
+        {
+            ScopedAffineStepProfile scope(&reuse_profile);
+            reused_wider = picard_propagate(field, last_update, observation_tube,
+                wider, duration, input_radii, nullptr, &retained);
+        }
+        ARIADNE_TESTING_REQUIRE(fresh_wider.has_value() && reused_wider.has_value());
+        ARIADNE_TESTING_PROVE((*fresh_wider)[0u] == (*reused_wider)[0u]);
+        ARIADNE_TESTING_EXPECT_EQUAL(reuse_profile.measurements[jacobian_stage].calls, 2u);
+        ARIADNE_TESTING_EXPECT_EQUAL(reuse_profile.measurements[defect_range_stage].calls,
+            offset_evidence.updates.size() + 1u);
+
         // A positive absolute threshold actually removes a retained term.
         // Test the observed centre equality independently of the zero-threshold run.
         const auto thresholded = generate(field, chart, Raw(0x1p-12_x, precision));
